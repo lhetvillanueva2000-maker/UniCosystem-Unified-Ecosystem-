@@ -64,6 +64,15 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- to find Quick Share for "close your hand 3 times, then open it" -->
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND_MULTIPLE" />
+            <data android:mimeType="*/*" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
@@ -103,6 +112,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/share_targets" />
         </activity>
 
         <!-- appears in Android's Share sheet -->
@@ -135,6 +145,15 @@
                 <data android:mimeType="text/*" />
             </intent-filter>
         </activity>
+
+        <!-- "catch" files another of your devices is holding (closed hand, then open it) -->
+        <activity
+            android:name=".feature.files.CatchActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Uni.Overlay" />
 
         <activity
             android:name=".feature.screen.ScreenGrantActivity"

@@ -27,6 +27,7 @@ import com.unicosystem.app.feature.voice.VoiceCommand
 import com.unicosystem.app.feature.voice.VoiceFeatures
 import com.unicosystem.app.feature.voice.VoiceGestures
 import com.unicosystem.app.feature.voice.VoiceService
+import com.unicosystem.app.feature.voice.VoiceWake
 import com.unicosystem.app.ui.kit.ChipRow
 import com.unicosystem.app.ui.kit.GlassButton
 import com.unicosystem.app.ui.kit.GlassField
@@ -44,9 +45,9 @@ import kotlin.math.min
 
 private fun Context.micGranted() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-/** Voice gestures: say a phrase you chose and a movement you drew plays on the screen. */
+/** Voice gestures: say your wake phrase, then a phrase you chose, and a movement you drew plays on the screen. */
 class VoicePage(ctx: Context) : Page(ctx) {
-    private val scaffold = Scaffold(ctx, "Voice gestures", "Say a phrase, and a touch movement you drew plays on the screen", back = { host.pop() })
+    private val scaffold = Scaffold(ctx, "Voice gestures", "Say your wake phrase, then a command: a touch movement you drew plays on the screen", back = { host.pop() })
     override val view: View get() = scaffold
     private val box = vbox()
     private var live = false
@@ -70,6 +71,22 @@ class VoicePage(ctx: Context) : Page(ctx) {
         card.addView(cc, FrameLayout.LayoutParams(-1, -2))
         box.add(card, bottom = 16)
 
+        // wake phrase (required)
+        box.add(sectionLabel("Wake phrase"), bottom = 8)
+        val w = VoiceWake.get(ctx)
+        val ready = VoiceWake.ready(ctx)
+        val wsub = when {
+            w.retrain -> "Record it again: the voice engine was improved"
+            !ready -> "Required. Voice gestures only run after you say it"
+            else -> "${w.samples.size} recording${if (w.samples.size == 1) "" else "s"} · ${VoiceWake.negatives(ctx).size} words to ignore" +
+                if (!VoiceWake.readyForListening(ctx)) " · record 3 for Keep listening" else ""
+        }
+        val wr = GlassRow(ctx, Icon.MIC, if (w.phrase.isBlank()) (if (w.samples.isEmpty()) "Set up your wake phrase" else "(recorded wake phrase)") else "“${w.phrase}”", wsub)
+        wr.pressable = true
+        wr.setOnClickListener { host.push(WakePage(ctx)) }
+        box.add(wr, bottom = 6)
+        box.add(caption("Say it first, wait for the chime, then say the command. With the speech recogniser you can say both in one go: “${w.phrase.ifBlank { "hey uni" }} scroll down”."), bottom = 16)
+
         // test words
         box.add(sectionLabel("Test words"), bottom = 8)
         val tp = GlassPanel(ctx).apply { cornerDp = 22f }
@@ -87,8 +104,9 @@ class VoicePage(ctx: Context) : Page(ctx) {
 
         // listening
         box.add(sectionLabel("Listening"), bottom = 8)
-        box.add(ctx.switchRow(Icon.MIC, "Keep listening while the screen is on", "Experimental · uses your recorded samples only · costs some battery", VoiceService.running) { on ->
+        box.add(ctx.switchRow(Icon.MIC, "Keep listening while the screen is on", "Listens for your wake phrase (your recordings only) · costs some battery", VoiceService.running) { on ->
             if (on && !ctx.micGranted()) { host.toast("Allow the microphone first"); rebuild(); return@switchRow }
+            if (on && !VoiceWake.readyForListening(ctx)) { host.toast("Record your wake phrase 3 times first"); rebuild(); return@switchRow }
             if (on) VoiceService.start(ctx) else VoiceService.stop(ctx)
         }, bottom = 8)
         box.add(ctx.sliderRow("Sensitivity", 70f, 140f, VoiceGestures.sensitivity * 100f, 5f, { v -> when { v < 90 -> "Strict"; v > 115 -> "Lenient"; else -> "Normal" } }) {
@@ -104,6 +122,7 @@ class VoicePage(ctx: Context) : Page(ctx) {
             val sub = buildString {
                 append(if (c.isTap) "Tap" else "Movement %.1f s".format(c.durationMs / 1000f / c.speed))
                 append(" · ${c.samples.size} sample${if (c.samples.size == 1) "" else "s"}")
+                if (c.retrain) append(" · record samples again")
                 if (!c.enabled) append(" · off")
             }
             val r = GlassRow(ctx, Icon.WAVE, if (c.phrase.isBlank()) "(samples only)" else "“${c.phrase}”", sub, PathThumb(ctx, c))
@@ -121,9 +140,18 @@ class VoicePage(ctx: Context) : Page(ctx) {
         VoiceGestures.recognize(ctx, onReady = { out.text = "Listening… speak now" }, onLevel = { level.progress = it }) { heard, why ->
             level.progress = 0f
             if (heard.isEmpty()) { out.text = why ?: "Didn't catch that"; return@recognize }
-            val m = VoiceGestures.matchText(ctx, heard)
+            val wake = VoiceWake.phrase(ctx)
+            val (found, rest) = VoiceWake.splitText(heard, wake)
+            val said = rest.filter { it.isNotBlank() }
+            val m = if (said.isNotEmpty()) VoiceGestures.matchText(ctx, said) else null
             out.text = "Heard: “${heard[0]}”" + (if (heard.size > 1) "\nAlso maybe: " + heard.drop(1).take(2).joinToString(" / ") { "“$it”" } else "") +
-                "\n" + (if (m != null) "Would run “${m.cmd.phrase}” (${(m.score * 100).toInt()}% match)" else "No voice gesture matches")
+                "\n" + when {
+                    wake.isBlank() -> "Set up a typed wake phrase to use the recogniser"
+                    !found -> "No wake phrase, so nothing would run (say “$wake” first)"
+                    said.isEmpty() -> "Wake phrase heard. The command would come after the chime"
+                    m != null -> "Wake phrase heard. Would run “${m.cmd.phrase}” (${(m.score * 100).toInt()}% match)"
+                    else -> "Wake phrase heard, but no voice gesture matches “${said[0]}”"
+                }
         }
     }
 
@@ -137,9 +165,11 @@ class VoicePage(ctx: Context) : Page(ctx) {
             val f = VoiceFeatures.mfcc(pcm)
             val best = VoiceGestures.all(ctx).filter { it.samples.isNotEmpty() }.map { c -> c to (c.samples.minOfOrNull { VoiceFeatures.dtw(f, it) } ?: Float.MAX_VALUE) }.minByOrNull { it.second }
             val match = VoiceGestures.matchAudio(ctx, f)
+            val isWake = VoiceWake.matches(ctx, f)
             Ui.post {
                 level.progress = 0f
                 out.text = "Heard %.1f s of speech.\n".format(pcm.size / 16000f) + when {
+                    isWake -> "That's your wake phrase: the chime would sound now"
                     match != null -> "Would run “${match.cmd.phrase.ifBlank { "samples-only gesture" }}”"
                     best == null -> "No samples recorded yet"
                     else -> "No match. Closest: “${best.first.phrase}” (distance %.1f, needs under %.1f)".format(best.second, best.first.threshold * VoiceGestures.sensitivity)
@@ -215,7 +245,7 @@ class VoiceEditPage(ctx: Context, existing: VoiceCommand?) : Page(ctx) {
 
         // 2. samples
         c.add(sectionLabel("2 · Record samples"), bottom = 8)
-        c.add(caption("Say the phrase 2–3 times, the way you will say it later. Samples work fully offline and are needed for 'Keep listening'."), bottom = 8)
+        c.add(caption("Say the phrase 3 times, the way you will say it later (normal speed, normal voice). Samples work fully offline and are needed for 'Keep listening'. More samples = fewer mistakes."), bottom = 8)
         c.add(sampleBox, bottom = 8)
         c.add(level, bottom = 6)
         c.add(sampleStatus, bottom = 18)
@@ -272,7 +302,7 @@ class VoiceEditPage(ctx: Context, existing: VoiceCommand?) : Page(ctx) {
             0 -> "No samples yet."
             1 -> "1 sample. Record one more so it can be matched without the recogniser."
             else -> "${cmd.samples.size} samples. Tap one to record it again."
-        }
+        } + if (cmd.retrain) "\nThe voice engine was improved: record the samples again." else ""
     }
 
     private fun record(slot: Int) {
@@ -448,4 +478,149 @@ class PathCanvas(ctx: Context) : View(ctx) {
     }
 
     fun stopPreview() { anim?.cancel(); anim = null; previewT = -1f; invalidate() }
+}
+
+/**
+ * The wake phrase: its text (for the speech recogniser), 3–5 recordings (for listening on the
+ * device) and optional "words to ignore" recordings that must never count.
+ */
+class WakePage(ctx: Context) : Page(ctx) {
+    private val wake = VoiceWake.get(ctx)
+    private val ignore = VoiceWake.negatives(ctx).toMutableList()
+    private val scaffold = Scaffold(ctx, "Wake phrase", "Say it before every voice gesture", back = { host.pop() })
+    override val view: View get() = scaffold
+    private var mic: MicListener? = null
+    private val sampleBox = hbox()
+    private val ignoreBox = hbox()
+    private val status = caption("")
+    private val ignoreStatus = caption("")
+    private val tryStatus = caption("")
+    private val level = GlassProgress(ctx)
+
+    init { build() }
+
+    override fun onHide() { mic?.stop(); mic = null }
+
+    private fun build() {
+        val c = scaffold.content
+        c.add(sectionLabel("1 · The phrase"), bottom = 8)
+        val field = GlassField(ctx, "e.g. “hey uni”", wake.phrase)
+        field.edit.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(s: android.text.Editable?) { wake.phrase = s?.toString()?.trim() ?: "" }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
+        })
+        c.add(field, bottom = 8)
+        c.add(caption("Pick 2–4 syllables you don't say in normal talk, like “hey uni” or “okay phone”. One short word is easy to trigger by mistake."), bottom = 8)
+        if (VoiceGestures.recognizerAvailable(ctx)) {
+            c.add(GlassButton(ctx, "Say it to fill in") {
+                if (!ctx.micGranted()) { (ctx as? Activity)?.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 72); return@GlassButton }
+                host.toast("Listening…")
+                VoiceGestures.recognize(ctx, onLevel = { level.progress = it }) { heard, why ->
+                    level.progress = 0f
+                    if (heard.isNotEmpty()) field.edit.setText(heard[0].lowercase()) else host.toast(why ?: "Didn't catch that")
+                }
+            }, bottom = 18)
+        } else c.add(caption("This device has no speech recogniser, so the recordings below are what count."), bottom = 18)
+
+        c.add(sectionLabel("2 · Record it (at least ${VoiceWake.MIN_SAMPLES} times)"), bottom = 8)
+        c.add(caption("Say it the way you will later, at your normal distance from the phone. Recordings stay on this device and are needed for 'Keep listening'."), bottom = 8)
+        c.add(sampleBox, bottom = 8)
+        c.add(level, bottom = 6)
+        c.add(status, bottom = 18)
+
+        c.add(sectionLabel("3 · Words to ignore (optional)"), bottom = 8)
+        c.add(caption("If it wakes up by mistake, record what set it off: other things you say often, a similar word, the TV. These never count as the wake phrase or a command."), bottom = 8)
+        c.add(ignoreBox, bottom = 8)
+        c.add(ignoreStatus, bottom = 18)
+
+        val tr = hbox()
+        tr.add(GlassButton(ctx, "Try it") { tryIt() }, w = 0, weight = 1f, right = 8)
+        tr.add(GlassButton(ctx, "Save", primary = true) { save() }, w = 0, weight = 1f)
+        c.add(tr, bottom = 8)
+        c.add(tryStatus, bottom = 8)
+        draw()
+    }
+
+    private fun slots(box: LinearLayout, count: Int, list: List<Array<FloatArray>>, name: String, onTap: (Int) -> Unit) {
+        box.removeAllViews()
+        for (i in 0 until count) {
+            val has = i < list.size
+            val p = GlassPanel(ctx).apply { cornerDp = 16f; pressable = true; if (has) tint = Theme.accent }
+            val col = vbox(); col.gravity = Gravity.CENTER; col.setPadding(4.dpi, 10.dpi, 4.dpi, 10.dpi)
+            col.add(IconView(ctx, if (has) Icon.CHECK else Icon.MIC, Theme.TEXT, 18f), w = 22.dpi, h = 22.dpi)
+            col.add(label(if (has) "$name ${i + 1}" else "Record", 11f, Theme.TEXT2, Theme.regular, Gravity.CENTER), top = 4)
+            p.addView(col, FrameLayout.LayoutParams(-1, -2))
+            p.setOnClickListener { onTap(i) }
+            box.add(p, w = 0, weight = 1f, right = if (i < count - 1) 6 else 0)
+        }
+    }
+
+    private fun draw() {
+        slots(sampleBox, VoiceWake.MAX_SAMPLES, wake.samples, "Take") { i -> record(i, false) }
+        slots(ignoreBox, VoiceWake.MAX_NEGATIVES, ignore, "Other") { i -> record(i, true) }
+        wake.calibrate()
+        val n = wake.samples.size
+        status.text = when {
+            wake.retrain && n == 0 -> "The voice engine was improved: record your wake phrase again."
+            n == 0 -> "No recordings yet."
+            n < VoiceWake.MIN_SAMPLES -> "$n of ${VoiceWake.MIN_SAMPLES}. Record ${VoiceWake.MIN_SAMPLES - n} more."
+            else -> "$n recordings. Tap one to record it again. More takes = fewer mistakes."
+        }
+        ignoreStatus.text = if (ignore.isEmpty()) "None." else "${ignore.size} recorded. Tap one to record it again."
+    }
+
+    private fun record(slot: Int, negative: Boolean) {
+        if (!ctx.micGranted()) { (ctx as? Activity)?.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 72); return }
+        mic?.stop()
+        val out = if (negative) ignoreStatus else status
+        out.text = if (negative) "Listening… say something it should ignore" else "Listening… say your wake phrase now"
+        var got = false
+        val m = MicListener(once = true, onLevel = { v -> Ui.post { level.progress = v } }, onUtterance = { pcm ->
+            got = true
+            val f = VoiceFeatures.mfcc(pcm)
+            Ui.post {
+                level.progress = 0f
+                if (f.size < 8) { out.text = "Too short, try again"; return@post }
+                val list = if (negative) ignore else wake.samples
+                if (slot < list.size) list[slot] = f else list.add(f)
+                if (!negative) wake.retrain = false
+                draw()
+            }
+        })
+        if (!m.start()) { out.text = "The microphone is busy"; return }
+        mic = m
+        Ui.main.postDelayed({ if (!got && mic === m) { m.stop(); out.text = "Didn't hear anything. Speak a little louder."; level.progress = 0f } }, 6000)
+    }
+
+    private fun tryIt() {
+        if (!ctx.micGranted()) { (ctx as? Activity)?.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 72); return }
+        if (wake.samples.size < VoiceWake.MIN_SAMPLES) { tryStatus.text = "Record it ${VoiceWake.MIN_SAMPLES} times first"; return }
+        mic?.stop()
+        wake.calibrate()
+        tryStatus.text = "Listening… say anything (your wake phrase or something else)"
+        var got = false
+        val m = MicListener(once = true, onLevel = { v -> Ui.post { level.progress = v } }, onUtterance = { pcm ->
+            got = true
+            val f = VoiceFeatures.mfcc(pcm)
+            val d = wake.accept(f, VoiceGestures.sensitivity * 0.95f, ignore)
+            Ui.post {
+                level.progress = 0f
+                tryStatus.text = if (d != null) "✓ That's your wake phrase (distance %.1f, limit %.1f)".format(d, wake.threshold * VoiceGestures.sensitivity * 0.95f)
+                else "✗ Not the wake phrase. If it was, record another take or lower the strictness in Sensitivity."
+            }
+        })
+        if (!m.start()) { tryStatus.text = "The microphone is busy"; return }
+        mic = m
+        Ui.main.postDelayed({ if (!got && mic === m) { m.stop(); tryStatus.text = "Didn't hear anything"; level.progress = 0f } }, 6000)
+    }
+
+    private fun save() {
+        if (wake.phrase.isBlank() && wake.samples.size < VoiceWake.MIN_SAMPLES) { host.toast("Type the phrase or record it ${VoiceWake.MIN_SAMPLES} times"); return }
+        if (!VoiceGestures.recognizerAvailable(ctx) && wake.samples.size < VoiceWake.MIN_SAMPLES) { host.toast("This device has no speech recogniser: record it ${VoiceWake.MIN_SAMPLES} times"); return }
+        if (wake.samples.isNotEmpty() && wake.samples.size < VoiceWake.MIN_SAMPLES) host.toast("Saved. Record ${VoiceWake.MIN_SAMPLES - wake.samples.size} more take(s) to use Keep listening")
+        else host.toast("Saved")
+        VoiceWake.save(ctx, wake, ignore)
+        host.pop()
+    }
 }

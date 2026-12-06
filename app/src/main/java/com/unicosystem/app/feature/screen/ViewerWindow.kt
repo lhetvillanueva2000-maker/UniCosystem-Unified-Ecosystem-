@@ -39,8 +39,19 @@ class ViewerWindow(ctx: Context, title: String, private val controlOn: Boolean) 
         fun onFitWidth()
         fun onSnap()
         fun onTile()
+        /** This window is the one being used (does not move it). */
         fun onFocus()
+        /** Bring this window in front of the other viewer windows (title bar tap / drag end). */
+        fun onRaise() {}
     }
+
+    /**
+     * Set just before the window is removed and re-added to bring it to the front: the video
+     * surface is then kept alive across the re-attach instead of being destroyed (no black flash,
+     * no decoder restart).
+     */
+    var keepSurface = false
+    private var keptTexture: SurfaceTexture? = null
 
     var listener: Listener? = null
     private val texture = TextureView(ctx)
@@ -106,9 +117,15 @@ class ViewerWindow(ctx: Context, title: String, private val controlOn: Boolean) 
         texture.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) { listener?.onSurface(st) }
             override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
-            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { listener?.onSurfaceGone(); return false }
+            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                if (keepSurface) { keptTexture = st; return false }
+                listener?.onSurfaceGone()
+                return true
+            }
             override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
         }
+        // Touching the video only sends the touch. It must never re-add the window: that would
+        // destroy the video surface (black flash) and cancel the gesture being made.
         texture.setOnTouchListener { v, ev ->
             if (ev.actionMasked == MotionEvent.ACTION_DOWN) listener?.onFocus()
             if (controlOn) listener?.onTouch(ev, v.width, v.height)
@@ -116,6 +133,20 @@ class ViewerWindow(ctx: Context, title: String, private val controlOn: Boolean) 
         }
         grip = CornerGrip(ctx)
         addView(grip, LayoutParams(-1, 16.dpi))
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        val kept = keptTexture ?: return
+        keptTexture = null
+        keepSurface = false
+        try {
+            if (texture.surfaceTexture !== kept) texture.setSurfaceTexture(kept)
+        } catch (t: Throwable) {
+            // could not hand the old surface back: let the viewer start over on a fresh one
+            listener?.onSurfaceGone()
+            try { kept.release() } catch (_: Throwable) {}
+        }
     }
 
     fun setRemoteSize(w: Int, h: Int) {
@@ -166,6 +197,8 @@ class ViewerWindow(ctx: Context, title: String, private val controlOn: Boolean) 
                 MotionEvent.ACTION_MOVE -> {
                     listener?.onMove((e.rawX - lx).toInt(), (e.rawY - ly).toInt()); lx = e.rawX; ly = e.rawY; true
                 }
+                // raise only once the finger is up, so the drag itself is never interrupted
+                MotionEvent.ACTION_UP -> { listener?.onRaise(); true }
                 else -> true
             }
         }

@@ -45,10 +45,17 @@ import com.unicosystem.app.ui.kit.hbox
 import com.unicosystem.app.ui.kit.label
 
 /**
- * Appears in Android's Share sheet for any file (or several). Pick a linked device, then hold up an
- * open hand (the ring under the camera starts circling) and close it, or push your fist toward the
- * other device: sparkles fly, the ring glides to the middle and becomes the progress ring.
- * Text is sent to the other device's clipboard.
+ * Appears in Android's Share sheet for any file (or several), and each linked device appears there
+ * as a direct-share target.
+ *
+ * Grab and catch (v2.1): open your hand, then close it, to grab. The files are held for a minute and
+ * offered to your linked devices; on one of them show a closed hand to its camera and open it to
+ * catch them (they come over UniCosystem's own transfer). For a phone without UniCosystem, close your
+ * hand three more times, then open it: the files go to Android's Quick Share (the other phone must
+ * have Quick Share set to Everyone). You can also tap a device or Quick Share.
+ *
+ * Chosen straight from the Share sheet's device row, it keeps the v2 flow: open hand, close it, and
+ * the files fly to that device. Text is sent to the other device's clipboard.
  */
 class ShareActivity : OverlayActivity() {
     private var files: List<PickedFile> = emptyList()
@@ -64,8 +71,186 @@ class ShareActivity : OverlayActivity() {
         super.onCreate(b)
         parse(intent)
         if (files.isEmpty() && text == null) { finish(); return }
-        showPicker()
+        val sc = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)
+        val direct = if (sc != null && sc.startsWith(AirDrop.SHORTCUT_PREFIX)) Hub.link(sc.removePrefix(AirDrop.SHORTCUT_PREFIX)) else null
+        if (direct != null) choose(direct) else showGrab()
     }
+
+    // ---- grab and catch -----------------------------------------------------------------------
+
+    private var dropIdVal = ""
+    private var held = false
+    private var grabStatus: TextView? = null
+    private val holdTimeout = Runnable { releaseHold("Let go. Open and close your hand to grab again.") }
+
+    private val dropHolder = object : AirDrop.Holder {
+        override val dropId: String get() = dropIdVal
+        override fun onPull(link: PeerLink) {
+            if (!held || sending) return
+            held = false
+            root.removeCallbacks(holdTimeout)
+            AirDrop.holder = null
+            AirDrop.taken(dropIdVal, link)
+            if (text != null) { sendText(link); return }
+            startSending(link, true)
+        }
+    }
+
+    private fun hasCamera(): Boolean = packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FRONT) || packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+
+    private fun showGrab() {
+        body.removeAllViews()
+        body.add(heading("Grab to share"), bottom = 4)
+        body.add(caption(summary()), bottom = 12)
+        val gestures = Prefs.bool("files_air", true) && hasCamera()
+        if (gestures) {
+            if (Perms.camera(this)) addGrabCamera()
+            else requestPermissions(arrayOf(Manifest.permission.CAMERA), 53)
+        }
+        val peers = Hub.peers()
+        val st = caption(when {
+            !gestures -> "Tap a device below, or Quick Share."
+            peers.isEmpty() -> "Open your hand, then close it to grab. No linked device is connected, so then close your hand 3 times and open it to send with Quick Share."
+            else -> "Open your hand, then close it to grab. Then show a closed hand to your other device's camera and open it to catch."
+        })
+        grabStatus = st
+        body.add(st, bottom = 12)
+        if (peers.isNotEmpty()) {
+            body.add(caption("Or send straight to"), bottom = 8)
+            for (p in peers) {
+                val row = GlassRow(this, DeviceIcons.iconFor(p.info), p.peerName, if (p.info.battery >= 0) "Battery ${p.info.battery}%" else "")
+                row.pressable = true
+                row.setOnClickListener { sendDirect(p) }
+                body.add(row, bottom = 8)
+            }
+        }
+        val row = hbox()
+        row.add(GlassButton(this, "Cancel") { finish() }, w = 0, weight = 1f, right = 10)
+        row.add(GlassButton(this, "Quick Share", primary = true) { quickShare() }, w = 0, weight = 1f)
+        body.add(row, top = 4)
+    }
+
+    private fun addGrabCamera() {
+        ensureRing()?.showTop()
+        val frame = FrameLayout(this)
+        frame.clipToOutline = true
+        frame.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, 22f.dp) }
+        }
+        val wv = WebView(this)
+        AirWeb.setup(this, wv, AirBridge(shareGestureCb = { s -> Ui.post { onGrabGesture(s) } }))
+        web = wv
+        frame.addView(wv, FrameLayout.LayoutParams(-1, -1))
+        val perf = when (Prefs.int("air_latency", 0)) { 1 -> "high"; 2 -> "low"; else -> "balanced" }
+        wv.loadUrl(AirWeb.url("share.html", "perf=$perf&mode=grab"))
+        body.add(frame, h = 200.dpi, bottom = 12)
+    }
+
+    private fun onGrabGesture(s: String) {
+        if (sending || isFinishing) return
+        when {
+            s == "OPEN" -> if (!held) ring?.setHandOpen(true)
+            s == "NONE" -> if (!held) ring?.setHandOpen(false)
+            s == "GRAB" -> grab()
+            s == "RELEASE" -> quickShare()
+            s.startsWith("PUMP:") -> {
+                val n = s.substring(5).toIntOrNull() ?: 0
+                grabStatus?.text = when {
+                    n <= 0 -> holdingText()
+                    n < 3 -> "Quick Share: $n of 3. Keep closing your hand toward the camera."
+                    else -> "Now open your hand to send with Quick Share."
+                }
+            }
+        }
+    }
+
+    private fun holdingText(): String {
+        val peers = Hub.peers()
+        return if (peers.isEmpty()) "Holding. Close your hand 3 times, then open it, to send with Quick Share."
+        else "Holding for a minute. On ${peers.joinToString { it.peerName }}: show a closed hand to the camera, then open it. " +
+            "Phone without UniCosystem? Close your hand 3 times here, then open it (Quick Share on that phone must be set to Everyone)."
+    }
+
+    private fun grab() {
+        if (held) return
+        held = true
+        dropIdVal = java.util.UUID.randomUUID().toString()
+        AirDrop.holder = dropHolder
+        if (Hub.peers().isNotEmpty()) AirDrop.offer(dropIdVal, summary(), files.size.coerceAtLeast(1))
+        ring?.setHandOpen(false)
+        grabStatus?.text = holdingText()
+        root.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
+        root.removeCallbacks(holdTimeout)
+        root.postDelayed(holdTimeout, AirDrop.HOLD_MS)
+    }
+
+    private fun releaseHold(msg: String) {
+        if (!held) return
+        held = false
+        AirDrop.cancel(dropIdVal)
+        if (AirDrop.holder === dropHolder) AirDrop.holder = null
+        root.removeCallbacks(holdTimeout)
+        grabStatus?.text = msg
+        web?.evaluateJavascript("window.uniReset && uniReset()", null)
+    }
+
+    private fun sendDirect(p: PeerLink) {
+        if (held) releaseHold("")
+        if (text != null) { sendText(p); return }
+        startSending(p, false)
+    }
+
+    private fun sendText(p: PeerLink) {
+        p.send(Msg.CLIP, PacketWriter().str(text!!).str(Crypto.sha256(text!!.toByteArray()).toHex()).build())
+        android.widget.Toast.makeText(this, "Text sent to ${p.peerName}", android.widget.Toast.LENGTH_SHORT).show()
+        finish()
+    }
+
+    /** Hands the files (or text) to Android's Quick Share, for phones without UniCosystem. */
+    private fun quickShare() {
+        if (held) releaseHold("")
+        val send: Intent
+        if (text != null) {
+            send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        } else {
+            val uris = ArrayList(files.map { it.uri })
+            if (uris.isEmpty()) return
+            send = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+            else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            send.type = commonMime()
+            val cd = android.content.ClipData.newRawUri("", uris[0])
+            for (k in 1 until uris.size) cd.addItem(android.content.ClipData.Item(uris[k]))
+            send.clipData = cd
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        web?.let { it.evaluateJavascript("uniStop()", null) }
+        val qs = findQuickShare(send)
+        try {
+            if (qs != null) startActivity(Intent(send).setComponent(qs))
+            else startActivity(Intent.createChooser(send, "Send with Quick Share").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            android.widget.Toast.makeText(this, "On the other phone, Quick Share must be set to Everyone", android.widget.Toast.LENGTH_LONG).show()
+        } catch (t: Throwable) {
+            android.widget.Toast.makeText(this, "Quick Share isn't available on this phone", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        Ui.postDelayed(1500) { finish() }
+    }
+
+    private fun commonMime(): String {
+        val m = files.map { it.mime.ifEmpty { "*/*" } }.distinct()
+        if (m.size == 1) return m[0]
+        val top = m.map { it.substringBefore('/') }.distinct()
+        return if (top.size == 1 && top[0] != "*") "${top[0]}/*" else "*/*"
+    }
+
+    /** Samsung's or Google's Quick Share, if this phone has one. */
+    private fun findQuickShare(send: Intent): android.content.ComponentName? = try {
+        val list = packageManager.queryIntentActivities(send, PackageManager.MATCH_DEFAULT_ONLY)
+        val pick = list.firstOrNull { it.activityInfo.packageName == "com.samsung.android.app.sharelive" }
+            ?: list.firstOrNull { it.activityInfo.packageName == "com.google.android.gms" && it.activityInfo.name.contains("nearby", true) }
+            ?: list.firstOrNull { val l = it.loadLabel(packageManager).toString(); l.contains("Quick Share", true) || l.contains("Nearby Share", true) }
+        pick?.let { android.content.ComponentName(it.activityInfo.packageName, it.activityInfo.name) }
+    } catch (_: Throwable) { null }
 
     private fun parse(i: Intent) {
         val list = LinkedHashSet<Uri>()
@@ -99,40 +284,11 @@ class ShareActivity : OverlayActivity() {
         else "${files.size} files · ${formatBytes(total)}"
     }
 
-    // ---- step 1: choose device --------------------------------------------------------------
-
-    private fun showPicker() {
-        body.removeAllViews()
-        body.add(heading("Send to"), bottom = 4)
-        body.add(caption(summary()), bottom = 16)
-        val peers = Hub.peers()
-        if (peers.isEmpty()) {
-            body.add(body("No linked devices right now. Open UniCosystem to connect one."), bottom = 16)
-            body.add(GlassButton(this, "Open UniCosystem", primary = true) {
-                startActivity(Intent(this, MainActivity::class.java)); finish()
-            })
-            return
-        }
-        for (p in peers) {
-            val sub = buildString {
-                if (p.info.battery >= 0) append("Battery ${p.info.battery}%")
-                if (p.rttMs >= 0) { if (isNotEmpty()) append(" · "); append("${p.rttMs} ms") }
-            }
-            val row = GlassRow(this, DeviceIcons.iconFor(p.info), p.peerName, sub)
-            row.pressable = true
-            row.setOnClickListener { choose(p) }
-            body.add(row, bottom = 10)
-        }
-        body.add(GlassButton(this, "Cancel") { finish() }, top = 6)
-    }
+    // ---- chosen from the Share sheet's device row --------------------------------------------
 
     private fun choose(p: PeerLink) {
         target = p
-        if (text != null) {
-            p.send(Msg.CLIP, PacketWriter().str(text!!).str(Crypto.sha256(text!!.toByteArray()).toHex()).build())
-            android.widget.Toast.makeText(this, "Text sent to ${p.peerName}", android.widget.Toast.LENGTH_SHORT).show()
-            finish(); return
-        }
+        if (text != null) { sendText(p); return }
         val hasCam = packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FRONT) || packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
         val useGesture = Prefs.bool("files_air", true) && hasCam
         if (useGesture) {
@@ -141,6 +297,7 @@ class ShareActivity : OverlayActivity() {
     }
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
+        if (code == 53) { if (res.isNotEmpty() && res[0] == PackageManager.PERMISSION_GRANTED && !sending) showGrab(); return }
         val p = target ?: return
         if (code == 52) { if (res.isNotEmpty() && res[0] == PackageManager.PERMISSION_GRANTED) showGesture(p) else startSending(p, false) }
     }
@@ -298,6 +455,9 @@ class ShareActivity : OverlayActivity() {
     }
 
     override fun onDestroy() {
+        if (held) { AirDrop.cancel(dropIdVal); held = false }
+        if (AirDrop.holder === dropHolder) AirDrop.holder = null
+        root.removeCallbacks(holdTimeout)
         if (ring != null) TransferOverlay.senderRingActive = false
         listener?.let { FileTransfer.listeners.remove(it) }
         web?.let { it.destroy() }

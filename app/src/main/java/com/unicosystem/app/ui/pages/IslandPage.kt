@@ -34,7 +34,7 @@ import com.unicosystem.app.ui.kit.label
 
 /** Island tab (Capsule engine): live preview, camera fit, look, cards and gestures. */
 class IslandPage(ctx: Context) : Page(ctx) {
-    private val scaffold = Scaffold(ctx, "Island", "A capsule around your camera that grows into live cards")
+    private val scaffold = Scaffold(ctx, "Island", "An island around your camera that grows into live activities")
     override val view: View get() = scaffold
     private val preview = IslandView(ctx)
     private var previewIdx = 1
@@ -48,12 +48,16 @@ class IslandPage(ctx: Context) : Page(ctx) {
         IslandCard("p4", CardKind.NOTIF, CardPriority.NOTIF, "Sam", "Are we still on for tonight? I booked the table for eight."),
         IslandCard("p5", CardKind.TIMER, CardPriority.TIMER, "Pasta", startedAt = System.currentTimeMillis(), endAt = System.currentTimeMillis() + 7 * 60_000),
         IslandCard("p6", CardKind.PROGRESS, CardPriority.PROGRESS, "Holiday.mp4", "To Tablet", progress = 0.64f),
-        IslandCard("p7", CardKind.SLIDER, CardPriority.SLIDER, "volume", value = 0.6f).also { it.slider = "volume" }
+        IslandCard("p7", CardKind.SLIDER, CardPriority.SLIDER, "volume", value = 0.6f).also { it.slider = "volume" },
+        IslandCard("p8", CardKind.NAV, CardPriority.NAV, "250 m", "Turn right onto Rizal Avenue", extra = "12 min · 4.1 km · arrive 10:42"),
+        IslandCard("p9", CardKind.TORCH, CardPriority.TORCH, "Flashlight"),
+        IslandCard("p10", CardKind.MEDIA, CardPriority.MEDIA, "Midnight City", "M83", playing = true, progress = 0.42f)
     )
+    private val bubbleSample = IslandCard("pb", CardKind.TIMER, CardPriority.TIMER, "Pasta", startedAt = System.currentTimeMillis(), endAt = System.currentTimeMillis() + 7 * 60_000)
 
     init {
         val c = scaffold.content
-        c.add(ctx.switchRow(Icon.ISLAND, "Capsule island", "Live activities around the front camera", IslandConfig.enabled) {
+        c.add(ctx.switchRow(Icon.ISLAND, "Dynamic island", "Live activities around the front camera", IslandConfig.enabled) {
             Prefs.setModule(Prefs.Module.ISLAND, it)
             if (it) IslandController.start(ctx) else IslandController.stop()
             buildPerms()
@@ -75,17 +79,25 @@ class IslandPage(ctx: Context) : Page(ctx) {
         card.addView(inner, FrameLayout.LayoutParams(-1, 200.dpi))
         c.add(card, bottom = 8)
         c.add(caption("Tap the island in the preview to expand it. Swipe sideways to switch card."), bottom = 12)
-        c.add(ChipRow(ctx, listOf("Idle", "Music", "Call", "Charging", "Message", "Timer", "Transfer", "Slider"), previewIdx) { setSample(it) }, bottom = 12)
+        c.add(ChipRow(ctx, listOf("Idle", "Music", "Call", "Charging", "Message", "Timer", "Transfer", "Slider", "Navigation", "Flashlight", "Two at once"), previewIdx) { setSample(it) }, bottom = 12)
         c.add(GlassButton(ctx, "Test on my screen", primary = true) {
             if (!Perms.canOverlay(ctx)) { host.toast("Allow 'Display over other apps' first"); Perms.openOverlay(ctx) }
             else { Prefs.setModule(Prefs.Module.ISLAND, true); IslandController.start(ctx); IslandController.test() }
         }, bottom = 18)
         setSample(previewIdx)
 
-        c.add(sectionLabel("Engine"), bottom = 10)
+        c.add(sectionLabel("Look"), bottom = 10)
         fun live() { preview.refreshConfig(); IslandController.refresh() }
-        c.add(Segmented(ctx, listOf("Capsule (new)", "Classic pill")).also { it.select(IslandConfig.engine, false); it.onSelect = { i -> IslandConfig.engine = i; live() } }, bottom = 8)
-        c.add(caption("With UniCosystem's accessibility service on, the capsule is drawn above the status bar so it can sit right around the camera."), bottom = 12)
+        c.add(Segmented(ctx, listOf("Black", "Frosted glass", "Liquid glass")).also {
+            it.select(IslandConfig.look, false)
+            it.onSelect = { i -> IslandConfig.look = i; preview.invalidate(); IslandController.rebuild() }
+        }, bottom = 8)
+        c.add(caption(if (android.os.Build.VERSION.SDK_INT >= 31) "Glass blurs whatever is behind the island. If your phone has blur turned off (battery saver, or the maker disabled it) you get tinted glass instead."
+            else "Real blur behind other apps needs Android 12. On this phone the glass looks are tinted glass."), bottom = 10)
+        c.add(ctx.sliderRow("Glass blur", 0f, 100f, IslandConfig.blur.toFloat(), 5f, { "${it.toInt()}%" }) { IslandConfig.blur = it.toInt(); IslandController.refresh() }, bottom = 10)
+        c.add(ctx.switchRow(null, "Split bubble", "A second live activity pops out next to the island", IslandConfig.bubble) { IslandConfig.bubble = it; live() }, bottom = 10)
+        c.add(ctx.switchRow(null, "Hide with the notification shade", "Needs UniCosystem's accessibility service", IslandConfig.hideWithShade) { IslandConfig.hideWithShade = it }, bottom = 10)
+        c.add(caption("With UniCosystem's accessibility service on, the island is drawn above the status bar so it can sit right around the camera."), bottom = 12)
         c.add(GlassButton(ctx, "Fit around my camera", primary = true) {
             if (IslandController.alignToCamera(ctx)) { live(); host.toast("Fitted to the camera cut-out. Fine-tune with the sliders (they update next time you open this tab)") }
             else host.toast("This phone doesn't report a camera cut-out. Use the sliders below")
@@ -97,7 +109,7 @@ class IslandPage(ctx: Context) : Page(ctx) {
         c.add(ctx.sliderRow("Distance from the top", 0f, 80f, IslandConfig.offsetYDp.toFloat(), 1f, { "${it.toInt()} dp" }) { IslandConfig.offsetYDp = it.toInt(); live() }, bottom = 10)
         c.add(ctx.sliderRow("Move sideways", -140f, 140f, IslandConfig.offsetXDp.toFloat(), 1f, { "${it.toInt()} dp" }) { IslandConfig.offsetXDp = it.toInt(); live() }, bottom = 10)
         c.add(ctx.sliderRow("Expanded width", 240f, 400f, IslandConfig.expandedWidthDp.toFloat(), 2f, { "${it.toInt()} dp" }) { IslandConfig.expandedWidthDp = it.toInt(); live() }, bottom = 10)
-        c.add(ctx.switchRow(null, "Show the capsule when idle", "Covers the camera even when nothing is happening", IslandConfig.idleVisible) { IslandConfig.idleVisible = it; live() }, bottom = 18)
+        c.add(ctx.switchRow(null, "Show the island when idle", "Covers the camera even when nothing is happening", IslandConfig.idleVisible) { IslandConfig.idleVisible = it; live() }, bottom = 18)
 
         c.add(sectionLabel("Camera cover"), bottom = 10)
         c.add(caption("Shape when idle"), bottom = 6)
@@ -108,7 +120,6 @@ class IslandPage(ctx: Context) : Page(ctx) {
 
         c.add(sectionLabel("Motion and look"), bottom = 10)
         c.add(ctx.sliderRow("Bounce", 0f, 100f, 100f - IslandConfig.smooth, 5f, { "${it.toInt()}%" }) { IslandConfig.smooth = 100 - it.toInt() }, bottom = 10)
-        c.add(Segmented(ctx, listOf("Solid black", "Glass")).also { it.select(IslandConfig.look, false); it.onSelect = { i -> IslandConfig.look = i; preview.invalidate() } }, bottom = 10)
         c.add(ctx.switchRow(null, "Haptics", "A tick when you touch it", IslandConfig.haptics) { IslandConfig.haptics = it }, bottom = 10)
         c.add(ctx.sliderRow("Auto-hide notifications after", 2f, 15f, IslandConfig.autoHideSec.toFloat(), 1f, { "${it.toInt()} s" }) { IslandConfig.autoHideSec = it.toInt() }, bottom = 18)
 
@@ -119,7 +130,11 @@ class IslandPage(ctx: Context) : Page(ctx) {
         c.add(ctx.switchRow(Icon.BELL, "Notifications", "A quick peek at new messages", IslandConfig.showNotifs) { IslandConfig.showNotifs = it }, bottom = 10)
         c.add(ctx.switchRow(Icon.LINK, "Bluetooth", "When headphones connect", IslandConfig.showBluetooth) { IslandConfig.showBluetooth = it }, bottom = 10)
         c.add(ctx.switchRow(Icon.SPARK, "Your other devices", "Linked, clipboard, files received", IslandConfig.showEco) { IslandConfig.showEco = it }, bottom = 10)
-        c.add(ctx.switchRow(Icon.TIMER, "Timers", "Countdowns started on any of your devices", IslandConfig.showTimers) { IslandConfig.showTimers = it }, bottom = 10)
+        c.add(ctx.switchRow(Icon.TIMER, "Timers", "Timers and stopwatches from any app or device", IslandConfig.showTimers) { IslandConfig.showTimers = it }, bottom = 10)
+        c.add(ctx.switchRow(Icon.LOCATION, "Navigation", "Next turn from Maps, Waze and other navigation apps", IslandConfig.showNav) { IslandConfig.showNav = it }, bottom = 10)
+        c.add(ctx.switchRow(Icon.FLASHLIGHT, "Flashlight", "Shows while it's on; tap to turn it off", IslandConfig.showTorch) { IslandConfig.showTorch = it }, bottom = 10)
+        c.add(ctx.switchRow(Icon.BELL, "Ring, vibrate and silent", "When you change the sound mode", IslandConfig.showRinger) { IslandConfig.showRinger = it }, bottom = 10)
+        c.add(ctx.switchRow(Icon.LOCK, "Unlock", "A little padlock animation when you unlock", IslandConfig.showUnlock) { IslandConfig.showUnlock = it }, bottom = 10)
         c.add(ctx.switchRow(Icon.DOWNLOAD, "Progress", "Downloads, transfers and a thin progress line", IslandConfig.showProgress) { IslandConfig.showProgress = it }, bottom = 10)
         c.add(GlassButton(ctx, "Shortcut apps (${IslandConfig.shortcutApps.size}/6)") { chooseShortcuts() }, bottom = 18)
 
@@ -151,6 +166,7 @@ class IslandPage(ctx: Context) : Page(ctx) {
         val card = samples[i]
         preview.cardCount = if (card == null) 0 else 1
         preview.card = card
+        preview.second = if (i == samples.size - 1) bubbleSample else null
         preview.refreshConfig()
     }
 

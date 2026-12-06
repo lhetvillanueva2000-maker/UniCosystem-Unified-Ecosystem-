@@ -3,16 +3,14 @@ package com.unicosystem.app.feature.island
 import com.unicosystem.app.core.Prefs
 
 /**
- * Every island setting. The v2 "Capsule" engine wraps the front camera: a small capsule (or
- * circle / rounded square) that grows into live activities and cards.
+ * Every island setting. The island engine (v2.1) wraps the front camera: a small pill (or circle /
+ * rounded square) that grows into live activities, splits off a bubble for a second activity and
+ * opens into full cards. Its body can be black, frosted glass or liquid glass.
  */
 object IslandConfig {
     val enabled: Boolean get() = Prefs.moduleOn(Prefs.Module.ISLAND, false)
 
-    /** 0 = Capsule (v2, follows the camera, more cards and gestures), 1 = Classic pill (v1 look). */
-    var engine: Int get() = Prefs.int("isl_engine", 0); set(v) = Prefs.set("isl_engine", v)
-
-    var idleVisible: Boolean get() = Prefs.bool("isl_idle", engine == 0); set(v) = Prefs.set("isl_idle", v)
+    var idleVisible: Boolean get() = Prefs.bool("isl_idle", true); set(v) = Prefs.set("isl_idle", v)
     var widthDp: Int get() = Prefs.int("isl_w", 96); set(v) = Prefs.set("isl_w", v)
     var heightDp: Int get() = Prefs.int("isl_h", 30); set(v) = Prefs.set("isl_h", v)
     var offsetYDp: Int get() = Prefs.int("isl_y", 8); set(v) = Prefs.set("isl_y", v)
@@ -22,8 +20,20 @@ object IslandConfig {
     var smooth: Int get() = Prefs.int("isl_smooth", 40); set(v) = Prefs.set("isl_smooth", v)
     var haptics: Boolean get() = Prefs.bool("isl_haptics", true); set(v) = Prefs.set("isl_haptics", v)
     var autoHideSec: Int get() = Prefs.int("isl_autohide", 6); set(v) = Prefs.set("isl_autohide", v)
-    /** 0 = solid black, 1 = glass */
-    var look: Int get() = Prefs.int("isl_look", 0); set(v) = Prefs.set("isl_look", v)
+    /** 0 = black (blends with the camera), 1 = frosted glass, 2 = liquid glass. */
+    var look: Int get() = Prefs.int("isl_look2", 0).coerceIn(0, 2); set(v) = Prefs.set("isl_look2", v)
+    const val LOOK_BLACK = 0
+    const val LOOK_FROSTED = 1
+    const val LOOK_LIQUID = 2
+    val glass: Boolean get() = look != LOOK_BLACK
+    /** Glass blur strength, 0..100. */
+    var blur: Int get() = Prefs.int("isl_blur", 60); set(v) = Prefs.set("isl_blur", v)
+    /** Glass tint: 0 = dark, 1 = light. */
+    var glassTint: Int get() = Prefs.int("isl_gtint", 0); set(v) = Prefs.set("isl_gtint", v)
+    /** A second live activity splits off into a small bubble next to the island. */
+    var bubble: Boolean get() = Prefs.bool("isl_bubble", true); set(v) = Prefs.set("isl_bubble", v)
+    /** Hide the island while the notification shade is pulled down (needs the accessibility service). */
+    var hideWithShade: Boolean get() = Prefs.bool("isl_hideshade", true); set(v) = Prefs.set("isl_hideshade", v)
 
     /** Shape around the camera when idle: 0 = capsule, 1 = circle, 2 = rounded square. */
     var coverShape: Int get() = Prefs.int("isl_cshape", 0); set(v) = Prefs.set("isl_cshape", v)
@@ -45,6 +55,10 @@ object IslandConfig {
     var showBluetooth: Boolean get() = Prefs.bool("isl_bt", true); set(v) = Prefs.set("isl_bt", v)
     var showEco: Boolean get() = Prefs.bool("isl_eco", true); set(v) = Prefs.set("isl_eco", v)
     var showTimers: Boolean get() = Prefs.bool("isl_timer", true); set(v) = Prefs.set("isl_timer", v)
+    var showNav: Boolean get() = Prefs.bool("isl_nav", true); set(v) = Prefs.set("isl_nav", v)
+    var showTorch: Boolean get() = Prefs.bool("isl_torch", true); set(v) = Prefs.set("isl_torch", v)
+    var showRinger: Boolean get() = Prefs.bool("isl_ringer", true); set(v) = Prefs.set("isl_ringer", v)
+    var showUnlock: Boolean get() = Prefs.bool("isl_unlock", true); set(v) = Prefs.set("isl_unlock", v)
 
     /** 0 = notifications from every app, 1 = only the selected apps. */
     var appMode: Int get() = Prefs.int("isl_appmode", 0); set(v) = Prefs.set("isl_appmode", v)

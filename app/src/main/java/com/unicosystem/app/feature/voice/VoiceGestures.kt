@@ -34,6 +34,9 @@ class VoiceCommand(
     val samples: MutableList<Array<FloatArray>> = ArrayList(),
     var threshold: Float = 0f
 ) {
+    /** Samples recorded by the older voice engine were dropped: record them again. */
+    var retrain = false
+
     val durationMs: Long get() = if (path.size >= 3) path[path.size - 1].toLong() else 0L
     val isTap: Boolean get() = path.size == 3 || (path.size >= 3 && spanOf() < 0.015f)
 
@@ -44,15 +47,44 @@ class VoiceCommand(
         return max(maxX - minX, maxY - minY)
     }
 
-    /** Re-computes how far a new utterance may be from the samples and still count. */
+    /**
+     * Re-computes how far a new utterance may be from the samples and still count. Each sample is
+     * compared with its nearest other sample (that is how a new utterance is judged too), and the
+     * limit sits just above those genuine distances, so it is much stricter than v2's.
+     */
     fun calibrate() {
         if (samples.size < 2) { threshold = 0f; return }
-        var sum = 0f; var n = 0; var worst = 0f
-        for (i in samples.indices) for (j in i + 1 until samples.size) {
-            val d = VoiceFeatures.dtw(samples[i], samples[j])
-            if (d < Float.MAX_VALUE) { sum += d; n++; worst = max(worst, d) }
+        val nn = ArrayList<Float>()
+        for (i in samples.indices) {
+            var best = Float.MAX_VALUE
+            for (j in samples.indices) if (j != i) best = min(best, VoiceFeatures.dtw(samples[i], samples[j]))
+            if (best < Float.MAX_VALUE) nn.add(best)
         }
-        threshold = if (n == 0) 0f else max(sum / n * 1.45f, worst * 1.15f)
+        threshold = if (nn.isEmpty()) 0f else max(nn.average().toFloat() * 1.3f, nn.max() * 1.05f)
+    }
+
+    /** Typical length of the samples in frames. */
+    fun medianFrames(): Int = if (samples.isEmpty()) 0 else samples.map { it.size }.sorted()[samples.size / 2]
+
+    /**
+     * The distance of [feats] to the closest sample if it counts as this phrase, else null. It must
+     * be about as long as the samples, within the limit of the closest sample and (with 3+ samples)
+     * close to a second one too, and closer to these samples than to any of the [negatives]
+     * ("words to ignore").
+     */
+    fun accept(feats: Array<FloatArray>, sens: Float, negatives: List<Array<FloatArray>> = emptyList()): Float? {
+        if (feats.isEmpty() || samples.size < 2 || threshold <= 0f) return null
+        val med = medianFrames()
+        if (med > 0) {
+            val ratio = feats.size.toFloat() / med
+            if (ratio < 0.6f || ratio > 1.7f) return null
+        }
+        val ds = samples.map { VoiceFeatures.dtw(feats, it) }.sorted()
+        val limit = threshold * sens
+        if (ds[0] > limit) return null
+        if (samples.size >= 3 && ds[1] > limit * 1.25f) return null
+        for (n in negatives) if (VoiceFeatures.dtw(feats, n) < ds[0]) return null
+        return ds[0]
     }
 
     fun toJson(): JSONObject = JSONObject()
@@ -66,7 +98,12 @@ class VoiceCommand(
             val s = o.optJSONArray("samples") ?: JSONArray()
             val c = VoiceCommand(o.optString("id"), o.optString("phrase"), o.optBoolean("on", true), o.optDouble("speed", 1.0).toFloat(),
                 FloatArray(p.length()) { p.optDouble(it).toFloat() }, ArrayList(), o.optDouble("thr", 0.0).toFloat())
-            for (i in 0 until s.length()) VoiceFeatures.decode(s.optString(i)).let { if (it.isNotEmpty()) c.samples.add(it) }
+            for (i in 0 until s.length()) {
+                val f = VoiceFeatures.decode(s.optString(i))
+                if (f.isEmpty()) continue
+                if (f[0].size == VoiceFeatures.DIMS) c.samples.add(f) else c.retrain = true
+            }
+            if (c.retrain) c.calibrate()
             return c
         }
     }
@@ -166,10 +203,14 @@ object VoiceGestures {
         return best
     }
 
-    fun matchAudio(ctx: Context, feats: Array<FloatArray>): Match? {
+    fun matchAudio(ctx: Context, feats: Array<FloatArray>): Match? =
+        matchAudio(all(ctx), feats, sensitivity, VoiceWake.negatives(ctx))
+
+    /** Picks the voice gesture [feats] sounds like, or null when none (or two at once) fits. */
+    fun matchAudio(cmds: List<VoiceCommand>, feats: Array<FloatArray>, sens: Float, negatives: List<Array<FloatArray>>): Match? {
         if (feats.isEmpty()) return null
         val scored = ArrayList<Pair<VoiceCommand, Float>>()
-        for (c in all(ctx)) {
+        for (c in cmds) {
             if (!c.enabled || c.samples.size < 2 || c.threshold <= 0f || c.path.isEmpty()) continue
             var d = Float.MAX_VALUE
             for (s in c.samples) d = min(d, VoiceFeatures.dtw(feats, s))
@@ -177,10 +218,10 @@ object VoiceGestures {
         }
         if (scored.isEmpty()) return null
         scored.sortBy { it.second }
-        val (c, d) = scored[0]
-        val limit = c.threshold * sensitivity
-        if (d > limit) return null
-        if (scored.size > 1 && scored[1].second < d * 1.06f) return null // too close to call
+        val c = scored[0].first
+        val d = c.accept(feats, sens, negatives) ?: return null
+        if (scored.size > 1 && scored[1].second < d * 1.1f) return null // too close to call
+        val limit = c.threshold * sens
         return Match(c, (1f - d / (limit * 1.6f)).coerceIn(0f, 1f), "sounded like your samples")
     }
 
@@ -231,6 +272,7 @@ object VoiceGestures {
     /** Listen for one phrase (from an air gesture, the notification or a button) and play it. */
     fun listenOnce(ctx: Context) {
         if (all(ctx).none { it.enabled }) { toast(ctx, "No voice gestures yet: make one in Tools → Voice gestures"); return }
+        if (!VoiceWake.ready(ctx)) { toast(ctx, "Set up your wake phrase first: Tools → Voice gestures"); return }
         VoiceService.once(ctx)
     }
 

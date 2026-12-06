@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import android.os.SystemClock
 import android.speech.SpeechRecognizer
 import com.unicosystem.app.core.Diag
 import com.unicosystem.app.core.Notif
@@ -17,9 +18,11 @@ import com.unicosystem.app.core.Ui
 import com.unicosystem.app.ui.MainActivity
 
 /**
- * Microphone foreground service for voice gestures.
- *  - ONCE: listen for one phrase (speech recogniser if the phone has one, else your samples).
- *  - START / STOP: keep listening while the screen is on (samples only, nothing leaves the phone).
+ * Microphone foreground service for voice gestures. Nothing runs until the wake phrase is heard.
+ *  - ONCE: listen for "<wake phrase> <command>" (speech recogniser if the phone has one, else your
+ *    samples: wake phrase, chime, command).
+ *  - START / STOP: keep listening while the screen is on: wake phrase (your samples, on-device),
+ *    chime, then one command within 5 s. Nothing leaves the phone.
  */
 class VoiceService : Service() {
     private var mic: MicListener? = null
@@ -60,14 +63,25 @@ class VoiceService : Service() {
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(open)
             .setOngoing(true)
-            .setContentTitle(if (listening) "Listening… say your phrase" else "Voice gestures are listening")
-            .setContentText(if (listening) "Say the phrase of a voice gesture" else "Only while the screen is on. Audio never leaves this device.")
+            .setContentTitle(if (listening) "Listening… say the command" else "Voice gestures: say “${VoiceWake.phrase(this).ifBlank { "your wake phrase" }}”")
+            .setContentText(if (listening) "Say the phrase of a voice gesture" else "Then the command. Only while the screen is on; audio never leaves this device.")
         if (!listening) b.addAction(Notification.Action.Builder(null, "Listen now", listen).build())
         b.addAction(Notification.Action.Builder(null, "Stop", stop).build())
         return b.build()
     }
 
+    @Volatile private var awakeUntil = 0L
+    @Volatile private var cooldownUntil = 0L
+
+    private fun setNotif(listening: Boolean) {
+        try { startForeground(Notif.ID_GESTURE + 7, notif(listening), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) } catch (_: Throwable) {}
+    }
+
     private fun startContinuous() {
+        if (!VoiceWake.readyForListening(this)) {
+            VoiceGestures.toast(this, "Record your wake phrase (3 samples) first: Tools → Voice gestures")
+            stopAll(); return
+        }
         running = true
         if (mic?.isRunning == true) return
         val m = MicListener(onUtterance = { pcm -> onUtterance(pcm) })
@@ -83,10 +97,43 @@ class VoiceService : Service() {
         changed()
     }
 
+    /** Keep-listening mode (mic thread): wake phrase first, then one command within a few seconds. */
     private fun onUtterance(pcm: ShortArray) {
+        val now = SystemClock.elapsedRealtime()
+        if (now < cooldownUntil) return
         val f = VoiceFeatures.mfcc(pcm)
-        val m = VoiceGestures.matchAudio(this, f) ?: return
-        Ui.post { fire(m) }
+        if (now < awakeUntil) {
+            awakeUntil = 0L
+            val m = VoiceGestures.matchAudio(this, f)
+            Ui.post {
+                if (m != null) { cooldownUntil = SystemClock.elapsedRealtime() + 1500; fire(m) }
+                else VoiceGestures.toast(this, "No voice gesture matched")
+                setNotif(false)
+            }
+            return
+        }
+        if (VoiceWake.matches(this, f)) Ui.post { onWake() }
+    }
+
+    private fun onWake() {
+        if (onceActive) return
+        cooldownUntil = SystemClock.elapsedRealtime() + 300
+        mic?.paused = true
+        VoiceWake.chime(this)
+        setNotif(true)
+        val cmds = VoiceGestures.all(this).filter { it.enabled && it.path.isNotEmpty() }
+        // commands that only have a typed phrase need the speech recogniser
+        val useRecognizer = VoiceGestures.recognizerAvailable(this) && cmds.any { it.samples.size < 2 && it.phrase.isNotBlank() }
+        if (useRecognizer) {
+            mic?.stop(); mic = null
+            onceActive = true
+            Ui.main.postDelayed({ recognizeCommand(alreadyWoke = true) }, 250)
+        } else {
+            Ui.main.postDelayed({ mic?.paused = false; awakeUntil = SystemClock.elapsedRealtime() + VoiceWake.COMMAND_WINDOW_MS }, 250)
+            Ui.main.postDelayed({
+                if (awakeUntil != 0L && SystemClock.elapsedRealtime() >= awakeUntil) { awakeUntil = 0L; setNotif(false) }
+            }, VoiceWake.COMMAND_WINDOW_MS + 500)
+        }
     }
 
     private fun fire(m: VoiceGestures.Match) {
@@ -96,32 +143,81 @@ class VoiceService : Service() {
         }, 350)
     }
 
+    /** Listen once (button, air gesture, notification). The wake phrase is still required. */
     private fun once() {
         if (onceActive) return
+        if (!VoiceWake.ready(this)) {
+            VoiceGestures.toast(this, "Set up your wake phrase first: Tools → Voice gestures")
+            if (!running) stopAll()
+            return
+        }
         onceActive = true
         // free the microphone first (keep-listening mode holds it)
         mic?.stop(); mic = null
+        awakeUntil = 0L
+        val wakeText = VoiceWake.phrase(this)
         val haveText = VoiceGestures.all(this).any { it.enabled && it.phrase.isNotBlank() }
-        if (haveText && VoiceGestures.recognizerAvailable(this)) {
-            Ui.main.postDelayed({
-                recognizer = VoiceGestures.recognize(this) { heard, why ->
-                    recognizer = null
-                    val m = VoiceGestures.matchText(this, heard)
-                    if (m != null) fire(m) else VoiceGestures.toast(this, why ?: "No voice gesture matches \"${heard.firstOrNull() ?: ""}\"")
-                    endOnce()
+        if (wakeText.isNotBlank() && haveText && VoiceGestures.recognizerAvailable(this)) {
+            Ui.main.postDelayed({ recognizeCommand(alreadyWoke = false) }, 150)
+        } else samplesOnce()
+    }
+
+    /** Speech recogniser: "<wake phrase> <command>" in one go, or just the command after the chime. */
+    private fun recognizeCommand(alreadyWoke: Boolean) {
+        recognizer = VoiceGestures.recognize(this) { heard, why ->
+            recognizer = null
+            if (heard.isEmpty()) { VoiceGestures.toast(this, why ?: "Didn't catch that"); endOnce(); return@recognize }
+            val candidates: List<String>
+            if (alreadyWoke) candidates = heard
+            else {
+                val wake = VoiceWake.phrase(this)
+                val (found, rest) = VoiceWake.splitText(heard, wake)
+                if (!found) { VoiceGestures.toast(this, "Say your wake phrase first: “$wake”"); endOnce(); return@recognize }
+                val said = rest.filter { it.isNotBlank() }
+                if (said.isEmpty()) {
+                    // only the wake phrase: chime, then listen for the command
+                    VoiceWake.chime(this); setNotif(true)
+                    Ui.main.postDelayed({ recognizeCommand(alreadyWoke = true) }, 300)
+                    return@recognize
                 }
-            }, 150)
-        } else {
-            // samples only
-            var done = false
-            val l = MicListener(once = true, onUtterance = { pcm ->
-                done = true
-                val m = VoiceGestures.matchAudio(this, VoiceFeatures.mfcc(pcm))
-                Ui.post { if (m != null) fire(m) else VoiceGestures.toast(this, "No voice gesture matched"); endOnce() }
-            })
-            if (!l.start()) { VoiceGestures.toast(this, "The microphone is busy"); endOnce(); return }
-            Ui.main.postDelayed({ if (!done) { l.stop(); VoiceGestures.toast(this, "Didn't hear anything"); endOnce() } }, 6000)
+                candidates = said
+            }
+            val m = VoiceGestures.matchText(this, candidates)
+            if (m != null) fire(m) else VoiceGestures.toast(this, "No voice gesture matches “${candidates.first()}”")
+            endOnce()
         }
+    }
+
+    /** Samples only: the wake phrase, a chime, then the command. */
+    private fun samplesOnce() {
+        if (!VoiceWake.readyForListening(this)) {
+            VoiceGestures.toast(this, "Record 3 samples of your wake phrase first")
+            endOnce(); return
+        }
+        var stage = 0 // 0 = waiting for the wake phrase, 1 = waiting for the command
+        var done = false
+        lateinit var l: MicListener
+        l = MicListener(onUtterance = { pcm ->
+            if (!done) {
+                val f = VoiceFeatures.mfcc(pcm)
+                if (stage == 0) {
+                    if (VoiceWake.matches(this, f)) {
+                        stage = 1
+                        l.paused = true
+                        Ui.post { VoiceWake.chime(this); setNotif(true) }
+                        Ui.main.postDelayed({ l.paused = false }, 250)
+                    }
+                } else {
+                    done = true; l.stop()
+                    val m = VoiceGestures.matchAudio(this, f)
+                    Ui.post { if (m != null) fire(m) else VoiceGestures.toast(this, "No voice gesture matched"); endOnce() }
+                }
+            }
+        })
+        if (!l.start()) { VoiceGestures.toast(this, "The microphone is busy"); endOnce(); return }
+        Ui.main.postDelayed({
+            if (!done) { done = true; l.stop(); VoiceGestures.toast(this, if (stage == 0) "Didn't hear your wake phrase" else "Didn't hear a command"); endOnce() }
+        }, 9000)
     }
 
     private fun endOnce() {

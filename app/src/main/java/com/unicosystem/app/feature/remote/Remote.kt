@@ -70,6 +70,7 @@ object Remote {
             }
         })
         Handlers.registerAll(app)
+        com.unicosystem.app.feature.files.AirDrop.start(app)
         Diag.log("remote", "command bus ready (${handlers.size} features)")
     }
 

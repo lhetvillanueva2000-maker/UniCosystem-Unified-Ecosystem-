@@ -23,6 +23,8 @@ object VoiceFeatures {
     private const val HOP = 256
     private const val BANDS = 24
     private const val CEPS = 12
+    /** Values per frame: 12 cepstral coefficients and their 12 deltas (how they change). */
+    const val DIMS = CEPS * 2
 
     private val window = FloatArray(N) { (0.54 - 0.46 * cos(2 * PI * it / (N - 1))).toFloat() }
     private val mel: Array<FloatArray> by lazy { buildMel() }
@@ -80,8 +82,29 @@ object VoiceFeatures {
         }
     }
 
-    /** MFCC frames (12 coefficients, mean-normalised) of [pcm]. Silent edges are trimmed first. */
+    /**
+     * Feature frames of [pcm]: 12 mean-normalised MFCCs plus their deltas ([DIMS] values a frame).
+     * The deltas capture how the sound moves, which separates words that share the same vowels.
+     * Silent edges are trimmed first.
+     */
     fun mfcc(pcm: ShortArray): Array<FloatArray> {
+        val base = cepstra(pcm)
+        val n = base.size
+        if (n == 0) return emptyArray()
+        return Array(n) { f ->
+            val o = FloatArray(DIMS)
+            System.arraycopy(base[f], 0, o, 0, CEPS)
+            for (c in 0 until CEPS) {
+                // regression over +-2 frames
+                var num = 0f
+                for (k in 1..2) num += k * (base[min(n - 1, f + k)][c] - base[max(0, f - k)][c])
+                o[CEPS + c] = num / 10f
+            }
+            o
+        }
+    }
+
+    private fun cepstra(pcm: ShortArray): Array<FloatArray> {
         val trimmed = trim(pcm)
         if (trimmed.size < N) return emptyArray()
         val frames = 1 + (trimmed.size - N) / HOP
@@ -140,6 +163,7 @@ object VoiceFeatures {
     fun dtw(a: Array<FloatArray>, b: Array<FloatArray>): Float {
         if (a.isEmpty() || b.isEmpty()) return Float.MAX_VALUE
         val n = a.size; val m = b.size
+        if (a[0].size != b[0].size) return Float.MAX_VALUE // made by an older voice engine
         if (max(n, m) > 3 * min(n, m)) return Float.MAX_VALUE
         val band = max(abs(n - m), max(n, m) / 3) + 2
         val inf = Float.MAX_VALUE / 4
@@ -165,8 +189,9 @@ object VoiceFeatures {
     private fun abs(x: Int) = if (x < 0) -x else x
 
     fun encode(f: Array<FloatArray>): String {
-        val bb = java.nio.ByteBuffer.allocate(8 + f.size * CEPS * 4)
-        bb.putInt(f.size); bb.putInt(CEPS)
+        val d = f.firstOrNull()?.size ?: DIMS
+        val bb = java.nio.ByteBuffer.allocate(8 + f.size * d * 4)
+        bb.putInt(f.size); bb.putInt(d)
         for (r in f) for (v in r) bb.putFloat(v)
         return android.util.Base64.encodeToString(bb.array(), android.util.Base64.NO_WRAP)
     }

@@ -26,13 +26,21 @@
   <canvas id="ov"></canvas>
   <div id="veil"></div>
   <div id="ring"></div>
-  <div id="hud"><div id="state">Starting camera…</div><div id="hint">Open your hand, then close it to send</div></div>
+  <div id="hud"><div id="state">Starting camera…</div><div id="hint"></div></div>
 </div>
 <script src="mediapipe/hands.js"></script>
 <script>
 (function () {
   var q = new URLSearchParams(location.search);
   var perf = q.get('perf') || 'balanced';
+  // send: open -> close sends to the chosen device (v2)
+  // grab: open -> close grabs; then close 3 more times and open to hand it to Quick Share
+  // catch: closed hand -> open hand catches what another device is holding
+  var mode = q.get('mode') || 'send';
+  var IDLE = mode === 'catch' ? ['Show a closed hand', 'Then open it to catch'] :
+             mode === 'grab' ? ['Show an open hand', 'Open your hand, then close it to grab'] :
+             ['Show an open hand', 'Open your hand, then close it to send'];
+  var grabbed = false, pumps = 0, lastPump = 0, openSince = 0, fistAt = 0, released = false;
   var cam = document.getElementById('cam');
   var ov = document.getElementById('ov');
   var octx = ov.getContext('2d');
@@ -117,7 +125,11 @@
       // push: the hand got at least 35% bigger in under half a second (moving toward the camera / other device)
       if (sizes.length >= 3 && (cls === 'CLOSED' || armed)) {
         var first = sizes[0].s;
-        if (first > 0.05 && sz / first > 1.35) { sizes = []; send('PUSH'); }
+        if (first > 0.05 && sz / first > 1.35) {
+          sizes = [];
+          if (mode === 'send') send('PUSH');
+          else if (mode === 'grab' && grabbed && cls === 'CLOSED') addPump(now);
+        }
       }
       octx.strokeStyle = cls === 'OPEN' ? '#6c8cff' : cls === 'CLOSED' ? '#4ade9a' : 'rgba(255,255,255,0.5)';
       octx.fillStyle = octx.strokeStyle;
@@ -130,7 +142,21 @@
     } else sizes = [];
     // 2 consistent frames before a change is accepted (noise guard without adding noticeable lag)
     if (cls === candidate) candCount++; else { candidate = cls; candCount = 1; }
-    if (candCount >= 2 && candidate !== shown) {
+    if (mode === 'grab' && grabbed && !released && shown === 'OPEN' && openSince) {
+      if (pumps >= 3 && now - openSince > 600) {
+        released = true; grabbed = false;
+        setUi('sent', 'Opening Quick Share…', 'Pick the other phone in Quick Share');
+        emit('RELEASE');
+      } else if (pumps > 0 && pumps < 3 && now - openSince > 1600) {
+        pumps = 0;
+        setUi('', 'Holding', 'Catch it on your other device, or close your hand 3 times here, then open it');
+        emit('PUMP:0');
+      }
+    }
+    if (candCount >= 2 && candidate !== shown && mode !== 'send') {
+      shown = candidate;
+      if (mode === 'grab') grabStep(shown, now); else catchStep(shown, now);
+    } else if (candCount >= 2 && candidate !== shown) {
       shown = candidate;
       if (shown === 'OPEN') {
         armed = true; armedAt = now;
@@ -149,6 +175,41 @@
         emit('NONE');
       }
     }
+  }
+
+  function grabStep(st, now) {
+    if (released) return;
+    if (!grabbed) {
+      if (st === 'OPEN') { armed = true; armedAt = now; setUi('open', 'Ready — close your hand to grab', 'Open hand, then close it'); emit('OPEN'); }
+      else if (st === 'CLOSED') {
+        if (armed && now - armedAt < 8000) {
+          grabbed = true; armed = false; pumps = 0; lastPump = now;
+          setUi('closed', 'Grabbed!', 'Catch it on your other device, or close your hand 3 times here, then open it, for Quick Share');
+          emit('GRAB');
+        } else { setUi('', 'Open your hand first', IDLE[1]); emit('NONE'); }
+      } else { if (!armed) setUi('', IDLE[0], IDLE[1]); emit('NONE'); }
+      return;
+    }
+    if (st === 'CLOSED') { openSince = 0; addPump(now); }
+    else if (st === 'OPEN') { openSince = now; }
+    else openSince = 0;
+  }
+
+  function addPump(now) {
+    if (now - lastPump > 6000) pumps = 0;
+    if (now - lastPump < 350) return;
+    lastPump = now; pumps++;
+    if (pumps >= 3) setUi('closed', 'Now open your hand', 'Open it to send with Quick Share');
+    else setUi('closed', 'Quick Share ' + pumps + ' of 3', 'Keep closing your hand toward the camera');
+    emit('PUMP:' + pumps);
+  }
+
+  function catchStep(st, now) {
+    if (st === 'CLOSED') { fistAt = now; setUi('closed', 'Now open your hand', 'Open it to catch'); emit('FIST'); }
+    else if (st === 'OPEN') {
+      if (fistAt && now - fistAt < 5000) { fistAt = 0; setUi('sent', 'Caught!', 'Receiving…'); emit('CATCH'); }
+      else { setUi('open', 'Close your hand first', IDLE[1]); emit('OPEN'); }
+    } else { if (!fistAt) setUi('', IDLE[0], IDLE[1]); emit('NONE'); }
   }
 
   function emit(s) {
@@ -186,7 +247,7 @@
       var hands = new Hands({ locateFile: function (f) { return 'mediapipe/' + f; } });
       await hands.setOptions({ maxNumHands: 1, modelComplexity: 0, minDetectionConfidence: 0.55, minTrackingConfidence: 0.5, selfieMode: false });
       hands.onResults(onResults);
-      setUi('', 'Show an open hand', 'Open your hand, then close it to send');
+      setUi('', IDLE[0], IDLE[1]);
       native('onShareStatus', 'ready');
       loop(hands);
     } catch (e) {
@@ -195,6 +256,7 @@
       native('onShareStatus', 'error:' + e);
     }
   }
+  window.uniReset = function () { grabbed = false; released = false; pumps = 0; armed = false; fistAt = 0; openSince = 0; setUi('', IDLE[0], IDLE[1]); };
   window.uniStop = function () { try { var s = cam.srcObject; if (s) s.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} };
   start();
 })();

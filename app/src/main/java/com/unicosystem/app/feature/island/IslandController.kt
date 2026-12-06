@@ -39,9 +39,11 @@ import com.unicosystem.app.service.UniAccessibilityService
 private val Number.dp: Float get() = this.dpRaw
 
 /**
- * Capsule island engine (v2). Owns the overlay window and every source of island cards: media,
- * calls (local and relayed from another device), charging, notifications, progress notifications,
- * Bluetooth, timers, sliders, app shortcuts and the ecosystem's own events.
+ * Island engine (v2.1). Owns the overlay window (plus the glass window under it for the frosted and
+ * liquid looks) and every source of island cards: media, calls (phone, calling apps and calls
+ * relayed from another device), navigation, timers and stopwatches from any app, alarms, charging,
+ * flashlight, ring / vibrate / silent, unlock, notifications with their buttons, progress
+ * notifications, Bluetooth, timers, sliders, app shortcuts and the ecosystem's own events.
  *
  * The window is an accessibility overlay when UniCosystem's accessibility service is on (it can then
  * sit above the status bar, right around the camera), otherwise a normal app overlay.
@@ -55,6 +57,12 @@ object IslandController : IslandView.Host {
     private var started = false
     private var windowExpanded = false
     private var usingA11yWindow = false
+    private var glass: IslandGlass? = null
+    private var hiddenByShade = false
+    private val lastMain = android.graphics.RectF()
+    private var lastRadius = 0f
+    private var torchId: String? = null
+    private var lastRinger = -1
     private val a11yListener: () -> Unit = { handler.post { engineChanged() } }
 
     private val cards = LinkedHashMap<String, IslandCard>()
@@ -74,6 +82,8 @@ object IslandController : IslandView.Host {
                 Intent.ACTION_BATTERY_CHANGED -> if (cards.containsKey("charging")) chargingCard(false)
                 BluetoothDevice.ACTION_ACL_CONNECTED -> btCard(i, true)
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> btCard(i, false)
+                Intent.ACTION_USER_PRESENT -> unlockCard()
+                android.media.AudioManager.RINGER_MODE_CHANGED_ACTION -> if (!isInitialStickyBroadcast) ringerCard(i.getIntExtra(android.media.AudioManager.EXTRA_RINGER_MODE, -1))
             }
         }
     }
@@ -89,8 +99,10 @@ object IslandController : IslandView.Host {
         val f = IntentFilter().apply {
             addAction(Intent.ACTION_POWER_CONNECTED); addAction(Intent.ACTION_POWER_DISCONNECTED); addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(BluetoothDevice.ACTION_ACL_CONNECTED); addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(Intent.ACTION_USER_PRESENT); addAction(android.media.AudioManager.RINGER_MODE_CHANGED_ACTION)
         }
         app.registerReceiver(receiver, f)
+        try { (app.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager).registerTorchCallback(torchCb, handler) } catch (_: Throwable) {}
         UniAccessibilityService.listeners.add(a11yListener)
         registerCallState()
         UniNotificationListener.instance?.let { onListenerReady(it) }
@@ -105,10 +117,17 @@ object IslandController : IslandView.Host {
         handler.removeCallbacksAndMessages(null)
         try { app.unregisterReceiver(receiver) } catch (_: Throwable) {}
         UniAccessibilityService.listeners.remove(a11yListener)
+        try { (app.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager).unregisterTorchCallback(torchCb) } catch (_: Throwable) {}
         detach()
         cards.clear()
         mediaController?.unregisterCallback(mediaCb)
         mediaController = null
+    }
+
+    /** Rebuilds the windows (the look changed: the glass window comes or goes). */
+    fun rebuild() {
+        if (!started) return
+        handler.post { detach(); refresh() }
     }
 
     /** Re-reads settings (size, position, idle pill). */
@@ -126,11 +145,13 @@ object IslandController : IslandView.Host {
         usingA11yWindow = svc != null
         val wctx: Context = svc ?: app
         wm = wctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val type = if (usingA11yWindow) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         val v = IslandView(wctx)
         v.host = this
+        v.backed = addGlass(wctx, type)
         val p = WindowManager.LayoutParams(
             300.dp.toInt(), 80.dp.toInt(),
-            if (usingA11yWindow) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
@@ -149,9 +170,42 @@ object IslandController : IslandView.Host {
                 usingA11yWindow = false
                 wm = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
                 p.type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                glass?.hide(); glass = null
                 val v2 = IslandView(app); v2.host = this
+                v2.backed = addGlass(app, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
                 try { wm?.addView(v2, p); view = v2; lp = p } catch (_: Throwable) {}
             }
+        }
+    }
+
+    /** The glass looks: a blur window that must be added before (under) the island window. */
+    private fun addGlass(ctx: Context, type: Int): Boolean {
+        glass?.hide(); glass = null
+        if (!IslandConfig.glass) return false
+        val g = IslandGlass(ctx, type) { handler.post { glass = null; view?.backed = false } }
+        if (!g.show()) return false
+        glass = g
+        return true
+    }
+
+    private fun placeGlass(main: android.graphics.RectF, radius: Float) {
+        val g = glass ?: return
+        val p = lp ?: return
+        val v = view ?: return
+        val vw = if (v.width > 0) v.width else p.width
+        val dx = p.x + (main.centerX() - vw / 2f).toInt()
+        g.place(dx, p.y + main.top.toInt(), main.width().toInt(), main.height().toInt(), radius, !hiddenByShade && main.width() > 2f)
+    }
+
+    /** Lets the accessibility service hide the island while the notification shade is open. */
+    fun setShadeOpen(open: Boolean) {
+        if (!started || !::app.isInitialized) return
+        handler.post {
+            val want = open && IslandConfig.hideWithShade
+            if (want == hiddenByShade) return@post
+            hiddenByShade = want
+            view?.animate()?.alpha(if (want) 0f else 1f)?.setDuration(160)?.start()
+            updateWindow(windowExpanded)
         }
     }
 
@@ -188,6 +242,7 @@ object IslandController : IslandView.Host {
 
     private fun detach() {
         view?.let { try { wm?.removeView(it) } catch (_: Throwable) {} }
+        glass?.hide(); glass = null
         view = null
         lp = null
         windowExpanded = false
@@ -198,13 +253,15 @@ object IslandController : IslandView.Host {
         val v = view ?: return
         windowExpanded = expanded
         // keep the window just big enough for the capsule so touches next to it reach the app below
-        val wNow = if (expanded) v.expandedW() else v.collapsedW()
+        val wNow = if (expanded) v.expandedW() else v.collapsedSpan()
         val hNow = if (expanded) 176f.dp else IslandConfig.heightDp.dp
         p.width = (wNow + 20f.dp).toInt()
         p.height = (hNow + 14f.dp).toInt()
         p.x = IslandConfig.offsetXDp.dp.toInt()
         p.y = IslandConfig.offsetYDp.dp.toInt()
+        p.flags = if (hiddenByShade) p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         try { wm?.updateViewLayout(v, p) } catch (_: Throwable) {}
+        if (lastMain.width() > 0f) handler.post { placeGlass(lastMain, lastRadius) }
     }
 
     // ---- card bookkeeping --------------------------------------------------------------------
@@ -243,7 +300,10 @@ object IslandController : IslandView.Host {
         val vv = view ?: return
         vv.cardCount = list.size
         vv.cardIndex = index
-        vv.card = list.getOrNull(index)
+        val cur = list.getOrNull(index)
+        vv.card = cur
+        val sec = list.firstOrNull { it !== cur && it.kind in liveKinds }
+        if (vv.second?.id != sec?.id) { vv.second = sec; handler.post { updateWindow(windowExpanded) } } else vv.second = sec
         if (list.isEmpty()) {
             if (vv.expanded) vv.setExpanded(false)
             if (!IslandConfig.idleVisible) handler.postDelayed({ if (sorted().isEmpty() && !IslandConfig.idleVisible) detach() }, 600)
@@ -279,7 +339,28 @@ object IslandController : IslandView.Host {
         post(IslandCard("test", CardKind.TEST, CardPriority.ECO + 5, title, subtitle, startedAt = now, expiresAt = now + 6000))
     }
 
+    /** Activities that stay on screen (these can sit in the bubble next to the island). */
+    private val liveKinds = setOf(CardKind.MEDIA, CardKind.CALL, CardKind.TIMER, CardKind.CHRONO, CardKind.NAV,
+        CardKind.PROGRESS, CardKind.CHARGING, CardKind.TORCH)
+
     // ---- IslandView.Host ---------------------------------------------------------------------
+
+    override fun onShape(main: android.graphics.RectF, radius: Float, bubble: android.graphics.RectF?, settled: Boolean) {
+        lastMain.set(main); lastRadius = radius
+        placeGlass(main, radius)
+    }
+
+    override fun onBubble() {
+        val v = view ?: return
+        val sec = v.second ?: return
+        val list = sorted()
+        val i = list.indexOfFirst { it.id == sec.id }
+        if (i < 0) return
+        index = i
+        syncView()
+        updateWindow(true)
+        handler.post { v.setExpanded(true); scheduleAutoCollapse() }
+    }
 
     override fun onExpandedChanged(expanded: Boolean) {
         if (expanded) { updateWindow(true) }
@@ -304,6 +385,8 @@ object IslandController : IslandView.Host {
             "down" -> IslandConfig.onSwipeDown
             else -> IslandConfig.onSwipeUp
         }
+        if (kind == "tap" && c?.kind == CardKind.TORCH) { setTorch(false); return }
+        if (kind == "tap" && (c?.kind == CardKind.UNLOCK || c?.kind == CardKind.RINGER)) { cards.remove(c.id); syncView(); return }
         when (action) {
             IslandConfig.G_EXPAND -> {
                 if (c == null) return
@@ -374,7 +457,12 @@ object IslandController : IslandView.Host {
                 val left = ((card.endAt - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
                 com.unicosystem.app.feature.remote.Timers.start(app, left + 60, card.title, com.unicosystem.app.core.Prefs.deviceName, broadcast = true)
             }
-            else -> if (action.startsWith("app:")) {
+            "torch_off" -> { setTorch(false); view?.setExpanded(false) }
+            else -> if (action.startsWith("na:")) {
+                val a = card.actions.getOrNull(action.substring(3).toIntOrNull() ?: -1)
+                try { a?.intent?.send() } catch (t: Throwable) { Diag.err("island", "notification action", t) }
+                view?.setExpanded(false)
+            } else if (action.startsWith("app:")) {
                 val pkg = action.substring(4)
                 try { app.packageManager.getLaunchIntentForPackage(pkg)?.let { it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); app.startActivity(it) } } catch (_: Throwable) {}
                 view?.setExpanded(false)
@@ -397,8 +485,54 @@ object IslandController : IslandView.Host {
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
 
+        val actions = actionsOf(n)
         if (cat == Notification.CATEGORY_CALL && IslandConfig.showCalls) {
             if (title.isNotEmpty()) { lastCallName = title; handler.post { updateCallCard() } }
+            // calls from calling apps (WhatsApp, Messenger, Meet...) while the phone itself is idle
+            if (callState == TelephonyManager.CALL_STATE_IDLE && sbn.packageName != "com.android.dialer" && sbn.packageName != "com.samsung.android.incallui" && sbn.packageName != "com.google.android.dialer") {
+                val id = "voip:" + sbn.key
+                val ringing = actions.any { a -> a.label.contains("answer", true) || a.label.contains("accept", true) }
+                val c = cards[id] ?: IslandCard(id, CardKind.CALL, CardPriority.CALL, title.ifEmpty { appLabel(ctx, sbn.packageName) }, startedAt = System.currentTimeMillis())
+                if (c.ringing && !ringing) c.startedAt = System.currentTimeMillis()
+                c.title = title.ifEmpty { appLabel(ctx, sbn.packageName) }
+                c.subtitle = if (ringing) "${appLabel(ctx, sbn.packageName)} call" else text
+                c.ringing = ringing; c.actions = actions; c.pkg = sbn.packageName; c.intent = n.contentIntent
+                c.icon = c.icon ?: drawableToBitmap(n.getLargeIcon()?.loadDrawable(ctx), 96, tint = false)
+                post(c)
+            }
+            return
+        }
+        // turn-by-turn navigation (Maps, Waze...)
+        if (IslandConfig.showNav && (cat == "navigation" || (sbn.packageName in navApps && n.flags and Notification.FLAG_ONGOING_EVENT != 0))) {
+            if (title.isEmpty() && text.isEmpty()) return
+            val id = "nav:" + sbn.packageName
+            val c = cards[id] ?: IslandCard(id, CardKind.NAV, CardPriority.NAV, title, startedAt = System.currentTimeMillis())
+            c.title = title; c.subtitle = text
+            c.extra = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString() ?: ""
+            c.art = drawableToBitmap(n.getLargeIcon()?.loadDrawable(ctx), 96, tint = false)
+            c.pkg = sbn.packageName; c.intent = n.contentIntent
+            post(c)
+            return
+        }
+        // timers and stopwatches from any app (a running chronometer in the notification)
+        if (IslandConfig.showTimers && extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) && n.`when` > 0 &&
+            (cat == "stopwatch" || cat == Notification.CATEGORY_ALARM || n.flags and Notification.FLAG_ONGOING_EVENT != 0)) {
+            val id = "ch:" + sbn.key
+            val c = cards[id] ?: IslandCard(id, CardKind.CHRONO, CardPriority.CHRONO, title, startedAt = System.currentTimeMillis())
+            c.title = title.ifEmpty { appLabel(ctx, sbn.packageName) }; c.subtitle = text
+            c.endAt = n.`when`
+            c.chrono = if (extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false)) 1 else 2
+            c.actions = actions; c.pkg = sbn.packageName; c.intent = n.contentIntent
+            c.icon = c.icon ?: appIcon(ctx, sbn.packageName)
+            post(c)
+            return
+        }
+        // a ringing alarm or timer: show it with its own buttons (Dismiss, Snooze...)
+        if (cat == Notification.CATEGORY_ALARM && actions.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            post(IslandCard("al:" + sbn.key, CardKind.NOTIF, CardPriority.ALARM, title.ifEmpty { "Alarm" }, text,
+                icon = appIcon(ctx, sbn.packageName), startedAt = now, pkg = sbn.packageName, intent = n.contentIntent, actions = actions))
+            handler.post { updateWindow(true); handler.post { view?.setExpanded(true) } }
             return
         }
         // progress notifications (downloads, uploads, installs...)
@@ -426,14 +560,60 @@ object IslandController : IslandView.Host {
         val card = IslandCard(
             "n:" + sbn.key, CardKind.NOTIF, CardPriority.NOTIF, title.ifEmpty { appLabel(ctx, sbn.packageName) }, text,
             icon = icon, startedAt = now, expiresAt = now + IslandConfig.autoHideSec.coerceAtLeast(2) * 1000L,
-            pkg = sbn.packageName, intent = n.contentIntent
+            pkg = sbn.packageName, intent = n.contentIntent, actions = actions
         )
         post(card)
     }
 
     fun onNotificationRemoved(sbn: StatusBarNotification) {
-        if (cards.containsKey("n:" + sbn.key)) removeCard("n:" + sbn.key)
-        if (cards.containsKey("p:" + sbn.key)) removeCard("p:" + sbn.key)
+        for (id in listOf("n:", "p:", "voip:", "ch:", "al:").map { it + sbn.key } + ("nav:" + sbn.packageName)) if (cards.containsKey(id)) removeCard(id)
+    }
+
+    private val navApps = setOf("com.google.android.apps.maps", "com.waze", "com.here.app.maps", "com.sygic.aura",
+        "net.osmand", "net.osmand.plus", "ru.yandex.yandexnavi", "com.mapswithme.maps.pro", "app.organicmaps")
+
+    /** Up to three buttons of a notification (skipping reply boxes that need typed text). */
+    private fun actionsOf(n: Notification): List<CardAction> {
+        val list = n.actions ?: return emptyList()
+        return list.filter { it.title != null && it.remoteInputs.isNullOrEmpty() }.take(3).map { CardAction(it.title.toString(), it.actionIntent) }
+    }
+
+    private fun appIcon(ctx: Context, pkg: String): Bitmap? = try {
+        drawableToBitmap(ctx.packageManager.getApplicationIcon(pkg), 96, tint = false)
+    } catch (_: Throwable) { null }
+
+    // ---- flashlight / ringer / unlock ----------------------------------------------------------
+
+    private val torchCb = object : android.hardware.camera2.CameraManager.TorchCallback() {
+        override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+            if (!IslandConfig.showTorch) return
+            if (enabled) {
+                torchId = cameraId
+                post(IslandCard("torch", CardKind.TORCH, CardPriority.TORCH, "Flashlight", startedAt = System.currentTimeMillis()))
+            } else if (torchId == null || torchId == cameraId) removeCard("torch")
+        }
+    }
+
+    private fun setTorch(on: Boolean) {
+        try {
+            val cm = app.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+            val id = torchId ?: cm.cameraIdList.firstOrNull() ?: return
+            cm.setTorchMode(id, on)
+        } catch (t: Throwable) { Diag.err("island", "torch", t) }
+    }
+
+    private fun ringerCard(mode: Int) {
+        if (!started || !IslandConfig.showRinger || mode < 0 || mode == lastRinger) { lastRinger = mode; return }
+        lastRinger = mode
+        val now = System.currentTimeMillis()
+        val title = when (mode) { 0 -> "Silent"; 1 -> "Vibrate"; else -> "Ring" }
+        post(IslandCard("ringer", CardKind.RINGER, CardPriority.RINGER, title, number = mode, startedAt = now, expiresAt = now + 2200))
+    }
+
+    private fun unlockCard() {
+        if (!started || !IslandConfig.showUnlock) return
+        val now = System.currentTimeMillis()
+        post(IslandCard("unlock", CardKind.UNLOCK, CardPriority.UNLOCK, "Unlocked", startedAt = now, expiresAt = now + 1500))
     }
 
     // ---- v2 cards ------------------------------------------------------------------------------

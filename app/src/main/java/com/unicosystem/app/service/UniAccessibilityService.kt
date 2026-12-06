@@ -22,10 +22,35 @@ class UniAccessibilityService : AccessibilityService() {
         for (l in listeners) try { l() } catch (_: Throwable) {}
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val t = event?.eventType ?: return
+        if (t == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || t == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            shadeHandler.removeCallbacks(shadeCheck)
+            shadeHandler.postDelayed(shadeCheck, 120)
+        }
+    }
+
+    // ---- island: hide while the notification shade is down ---------------------------------
+
+    private val shadeHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val shadeCheck = Runnable { com.unicosystem.app.feature.island.IslandController.setShadeOpen(shadeOpen()) }
+
+    /** True while System UI shows the pulled-down notification shade / quick settings. */
+    private fun shadeOpen(): Boolean = try {
+        val screenH = resources.displayMetrics.heightPixels
+        val r = android.graphics.Rect()
+        windows.any { w ->
+            if (w.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM) return@any false
+            w.getBoundsInScreen(r)
+            val title = w.title?.toString()?.lowercase() ?: ""
+            r.height() > screenH * 0.3f && (title.contains("shade") || title.contains("quick settings") || title.contains("notification"))
+        }
+    } catch (_: Throwable) { false }
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        shadeHandler.removeCallbacksAndMessages(null)
+        com.unicosystem.app.feature.island.IslandController.setShadeOpen(false)
         if (instance === this) instance = null
         for (l in listeners) try { l() } catch (_: Throwable) {}
         super.onDestroy()

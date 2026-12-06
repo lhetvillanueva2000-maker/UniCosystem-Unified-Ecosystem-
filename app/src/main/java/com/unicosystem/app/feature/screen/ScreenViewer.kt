@@ -49,6 +49,8 @@ object ScreenViewer {
     private lateinit var app: Context
     private var started = false
     private val sessions = ConcurrentHashMap<String, Session>()
+    /** The viewer window currently in front (when several devices are open at once). */
+    @Volatile private var topPeer: String? = null
     private var wm: WindowManager? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
@@ -241,7 +243,8 @@ object ScreenViewer {
                 override fun onFitWidth() { fitWidth() }
                 override fun onSnap() { snapCycle() }
                 override fun onTile() { tileAll() }
-                override fun onFocus() { ScreenState.viewingPeer = link.peerId; raise() }
+                override fun onFocus() { ScreenState.viewingPeer = link.peerId }
+                override fun onRaise() { ScreenState.viewingPeer = link.peerId; raise() }
             }
             val s = screen()
             val width = (s[0] * Prefs.int("scr_win_pct", 40) / 100f).toInt().coerceIn(260.dp.toInt().coerceAtMost(s[0]), s[0])
@@ -260,6 +263,7 @@ object ScreenViewer {
             try {
                 manager.addView(w, p)
                 window = w; lp = p
+                topPeer = link.peerId
                 holdWifi(true)
                 updateTileButtons()
             } catch (t: Throwable) {
@@ -324,10 +328,18 @@ object ScreenViewer {
             }
         }
 
+        /** Brings this window in front of the others. Only needed with 2+ viewer windows. */
         private fun raise() {
             val w = window ?: return
             val p = lp ?: return
-            try { wm?.removeViewImmediate(w); wm?.addView(w, p) } catch (_: Throwable) {}
+            if (topPeer == link.peerId || sessions.values.count { it.window != null } < 2) { topPeer = link.peerId; return }
+            w.keepSurface = true
+            try {
+                wm?.removeViewImmediate(w); wm?.addView(w, p)
+                topPeer = link.peerId
+            } catch (_: Throwable) {
+                w.keepSurface = false
+            }
         }
 
         fun close(notify: Boolean) {

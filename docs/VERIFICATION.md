@@ -1,3 +1,16 @@
+# v2.1.0 additions
+
+- `./gradlew testDebugUnitTest assembleDebug lintDebug` passes. 6 unit tests (voice features with
+  deltas, stricter acceptance, "words to ignore", length check, clear-winner rule, wake phrase
+  splitting). Lint: no new errors (the 4 MissingPermission entries are the older, permission-checked
+  call answer / end paths).
+- The built APK's manifest was checked for the share-target shortcuts file, the catch screen, the
+  Share sheet filters and version 2.1.0 (21).
+- Not tested on a phone from here: the glass blur window, the split bubble, notification shade
+  detection (System UI window titles differ between makers), Quick Share launching (Samsung and
+  Google package names are looked up at run time), catching through the camera, and the wake phrase
+  with real voices.
+
 # What was verified, and how (v2.0.0)
 
 | Area | Method | Result |

@@ -55,7 +55,10 @@ abstract class OverlayActivity : Activity() {
             }
         }.apply { cornerDp = 30f; density = 2.2f; setOnTouchListener { _, _ -> true } }
         body = vbox().apply { setPadding(20.dpi, 20.dpi, 20.dpi, 20.dpi) }
-        panel.addView(body, FrameLayout.LayoutParams(-1, -2))
+        // scrolls when the content is taller than the screen (camera + device list on small phones)
+        val scroll = android.widget.ScrollView(this).apply { overScrollMode = View.OVER_SCROLL_NEVER; isVerticalScrollBarEnabled = false }
+        scroll.addView(body, android.view.ViewGroup.LayoutParams(-1, -2))
+        panel.addView(scroll, FrameLayout.LayoutParams(-1, -2))
         val lp = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         lp.setMargins(12.dpi, 0, 12.dpi, 12.dpi)
         root.addView(panel, lp)

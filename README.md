@@ -1,4 +1,4 @@
-# UniCosystem 2.0
+# UniCosystem 2.1
 
 One ecosystem for all your Android devices: clipboard, screen sharing with touch control, any-file
 sharing with a hand gesture, remote control of your other devices, a capsule island, voice-activated
@@ -8,6 +8,26 @@ gestures and more, in a Frosted / Liquid glass UI that fits phones and tablets.
 * Kotlin, plain Android Views. Only dependency: Shizuku API (optional helper, **not root**)
 * Everything is local: devices talk over your Wi-Fi / hotspot with end-to-end encryption
   (ECDH P-256, AES-256-GCM, 6-digit code check). Nothing goes to a server.
+
+## New in 2.1
+
+- **Screen control fixed.** Touching a shared screen no longer flashes black; the viewer only
+  moves its window to the front when you let go of the title bar.
+- **New island engine.** Content sits left and right of the camera, a second live activity splits
+  off into a bubble (tap it to open it), and the body can be **Black**, **Frosted glass** or
+  **Liquid glass** (real blur behind the island on Android 12+ when the phone allows it; tinted
+  glass otherwise). New sources: navigation, timers and stopwatches from any app, ringing alarms
+  with their buttons, calls from calling apps, notification buttons, flashlight (tap to turn off),
+  ring / vibrate / silent, unlock. It hides while the notification shade is down (needs the
+  accessibility service). This is original code; nothing was copied from other apps.
+- **Wake phrase for voice gestures (required).** Say it, hear the chime, then the command (or
+  "hey uni scroll down" in one go with the speech recogniser). Matching is stricter: delta features,
+  a nearest-sample limit, a length check, two-sample agreement and optional "words to ignore".
+  Old samples must be recorded again.
+- **Grab to share.** Share → UniCosystem, open your hand and close it to grab. On another linked
+  device show a closed hand to its camera and open it to catch. For a phone without UniCosystem,
+  close your hand 3 more times, then open it: the files go to Quick Share (set to Everyone on that
+  phone). Linked devices also appear in the top row of Android's Share sheet.
 
 ## Install (on the phone)
 1. Copy `UniCosystem-2.0.0.apk` to each phone / tablet and tap it.

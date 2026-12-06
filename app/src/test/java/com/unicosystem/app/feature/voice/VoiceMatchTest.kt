@@ -1,6 +1,9 @@
 package com.unicosystem.app.feature.voice
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
@@ -50,6 +53,48 @@ class VoiceMatchTest {
         println("dSame=$dSame dDiff=$dDiff")
         assertTrue(dSame <= cmd.threshold)
         assertTrue(dDiff > cmd.threshold)
+        // the full check used when listening
+        assertNotNull(cmd.accept(test, 1f))
+        assertNull(cmd.accept(b, 1f))
+        // a recording in "words to ignore" that sounds like this utterance blocks it
+        val neg = VoiceFeatures.mfcc(word(listOf(300.0, 520.0, 410.0), 0.95, 21))
+        assertNull(cmd.accept(test, 1f, listOf(neg)))
+        // far too long (said very slowly / with extra words) is rejected by the length check
+        val long = VoiceFeatures.mfcc(word(listOf(300.0, 520.0, 410.0, 300.0, 520.0, 410.0), 0.8, 22))
+        assertNull(cmd.accept(long, 1.4f))
+    }
+
+    @Test fun featuresHaveDeltas() {
+        val f = VoiceFeatures.mfcc(word(listOf(300.0, 520.0, 410.0), 1.0, 5))
+        assertTrue(f.isNotEmpty())
+        assertEquals(VoiceFeatures.DIMS, f[0].size)
+        // a sample from the older engine (12 values a frame) never matches
+        val old = Array(f.size) { FloatArray(12) }
+        assertEquals(Float.MAX_VALUE, VoiceFeatures.dtw(f, old))
+    }
+
+    @Test fun matchAudioNeedsAClearWinner() {
+        val a = listOf(1, 2, 3).map { VoiceFeatures.mfcc(word(listOf(300.0, 520.0, 410.0), 0.9 + it * 0.05, it)) }
+        val b = listOf(4, 5, 6).map { VoiceFeatures.mfcc(word(listOf(700.0, 250.0, 900.0), 0.9 + it * 0.03, it)) }
+        val ca = VoiceCommand(phrase = "a", path = floatArrayOf(0.5f, 0.5f, 0f)).also { it.samples.addAll(a); it.calibrate() }
+        val cb = VoiceCommand(phrase = "b", path = floatArrayOf(0.5f, 0.5f, 0f)).also { it.samples.addAll(b); it.calibrate() }
+        val m = VoiceGestures.matchAudio(listOf(ca, cb), VoiceFeatures.mfcc(word(listOf(300.0, 520.0, 410.0), 1.0, 30)), 1f, emptyList())
+        assertEquals("a", m?.cmd?.phrase)
+        val n = VoiceGestures.matchAudio(listOf(ca, cb), VoiceFeatures.mfcc(word(listOf(1200.0, 1500.0, 180.0), 1.0, 31)), 1f, emptyList())
+        assertNull(n)
+    }
+
+    @Test fun wakePhraseIsFoundBeforeTheCommand() {
+        val (found, rest) = VoiceWake.splitText(listOf("hey uni scroll down"), "hey uni")
+        assertTrue(found)
+        assertEquals("scroll down", rest[0])
+        val (found2, rest2) = VoiceWake.splitText(listOf("hey uni"), "hey uni")
+        assertTrue(found2)
+        assertEquals("", rest2[0])
+        val (found3, _) = VoiceWake.splitText(listOf("scroll down please"), "hey uni")
+        assertFalse(found3)
+        // misheard a little ("hey uny") still counts
+        assertTrue(VoiceWake.splitText(listOf("hey uny open camera"), "hey uni").first)
     }
 
     @Test fun silenceGivesNoFeatures() {

@@ -3,7 +3,14 @@ package com.unicosystem.app.feature.island
 import android.app.PendingIntent
 import android.graphics.Bitmap
 
-enum class CardKind { CALL, ECO, MEDIA, CHARGING, NOTIF, BLUETOOTH, TEST, TIMER, PROGRESS, SLIDER, SHORTCUTS }
+enum class CardKind {
+    CALL, ECO, MEDIA, CHARGING, NOTIF, BLUETOOTH, TEST, TIMER, PROGRESS, SLIDER, SHORTCUTS,
+    // v2.1 island engine
+    NAV, TORCH, RINGER, UNLOCK, CHRONO
+}
+
+/** A button taken from the source notification (Dismiss, Snooze, Reply, Answer...). */
+class CardAction(val label: String, val intent: PendingIntent?)
 
 class Shortcut(val pkg: String, val label: String, val icon: Bitmap?)
 
@@ -36,7 +43,13 @@ class IslandCard(
     /** Colour picked from the art / icon, used when the cover colour is "From content". 0 = none. */
     var tint: Int = 0,
     /** CALL relayed from another device: its peer id (answer / hang up go there). */
-    var remotePeer: String = ""
+    var remotePeer: String = "",
+    /** Up to three buttons from the source notification, shown when the card is expanded. */
+    var actions: List<CardAction> = emptyList(),
+    /** A third line (navigation ETA, the app's name...). */
+    var extra: String = "",
+    /** CHRONO: 1 = counts down to [endAt], 2 = counts up from [endAt]. */
+    var chrono: Int = 0
 )
 
 object CardPriority {
@@ -50,4 +63,10 @@ object CardPriority {
     const val PROGRESS = 45
     const val BLUETOOTH = 40
     const val NOTIF = 30
+    const val UNLOCK = 92
+    const val RINGER = 90
+    const val CHRONO = 68
+    const val NAV = 65
+    const val TORCH = 55
+    const val ALARM = 98
 }

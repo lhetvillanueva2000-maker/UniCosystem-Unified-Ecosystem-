@@ -75,7 +75,8 @@ class SettingsPage(ctx: Context) : Page(ctx) {
         c.add(caption("These are upper limits. The shared device lowers resolution, frame rate and bitrate by itself when the Wi-Fi or the viewer can't keep up, and raises them again when it can. High frame rates only help if both screens and the Wi-Fi manage them."), bottom = 18)
 
         c.add(sectionLabel("Files"), bottom = 10)
-        c.add(ctx.switchRow(Icon.HAND, "Hand gesture when sharing", "Tap Share, then open your hand and close it (or bump your fist toward the other device) to send", Prefs.bool("files_air", true)) { Prefs.set("files_air", it) }, bottom = 10)
+        c.add(ctx.switchRow(Icon.HAND, "Grab to share", "Share → UniCosystem, open your hand and close it to grab. Close it 3 more times and open it for Quick Share", Prefs.bool("files_air", true)) { Prefs.set("files_air", it) }, bottom = 10)
+        c.add(ctx.switchRow(Icon.HAND, "Catch with your hand", "When another of your devices grabs something, this one opens its camera for a minute: closed hand, then open it, to catch", com.unicosystem.app.feature.files.AirDrop.catchEnabled) { com.unicosystem.app.feature.files.AirDrop.catchEnabled = it }, bottom = 10)
         c.add(ctx.switchRow(Icon.SPARK, "Transfer ring", "The glowing ring and sparkles while files move, on both devices", Prefs.transferRing) { Prefs.transferRing = it }, bottom = 10)
     }
 
