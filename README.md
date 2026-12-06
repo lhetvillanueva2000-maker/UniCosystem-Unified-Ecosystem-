@@ -27,7 +27,8 @@ on every device** you want to link — an older one can't understand the newer m
 | 2.0.0 | Tablet layout, remote control of 32 things, voice gestures | [Get it](../../releases/tag/v2.0.0) |
 | 1.0.0 | The first release — the whole feature list is written out there | [Get it](../../releases/tag/v1.0.0) |
 
-Short version of each change is in [`CHANGELOG.md`](CHANGELOG.md).
+Short version of each change is in [`CHANGELOG.md`](CHANGELOG.md), and the full notes for every
+version are in [`docs/release-notes/`](docs/release-notes).
 
 <br>
 
