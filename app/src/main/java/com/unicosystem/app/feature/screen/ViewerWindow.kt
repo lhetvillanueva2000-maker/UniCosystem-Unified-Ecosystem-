@@ -9,10 +9,11 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.TextureView
 import android.view.View
-import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.TextView
+import com.unicosystem.app.core.Prefs
 import com.unicosystem.app.core.dp
 import com.unicosystem.app.core.dpi
 import com.unicosystem.app.ui.kit.GlassPanel
@@ -21,7 +22,10 @@ import com.unicosystem.app.ui.kit.IconView
 import com.unicosystem.app.ui.kit.Theme
 import com.unicosystem.app.ui.kit.label
 
-/** The floating remote-screen window: title bar (drag), video, navigation keys, resize corner. */
+/**
+ * The floating remote-screen window: title bar (drag, fit, snap, tile, files, close), video,
+ * navigation keys and a resize grip.
+ */
 class ViewerWindow(ctx: Context, title: String, private val controlOn: Boolean) : LinearLayout(ctx) {
     interface Listener {
         fun onSurface(st: SurfaceTexture)
@@ -32,6 +36,10 @@ class ViewerWindow(ctx: Context, title: String, private val controlOn: Boolean) 
         fun onClose()
         fun onMove(dx: Int, dy: Int)
         fun onResize(newWidth: Int)
+        fun onFitWidth()
+        fun onSnap()
+        fun onTile()
+        fun onFocus()
     }
 
     var listener: Listener? = null
@@ -39,38 +47,59 @@ class ViewerWindow(ctx: Context, title: String, private val controlOn: Boolean) 
     private var rw = 1080
     private var rh = 2340
     private val videoBox: FrameLayout
+    private val bar: LinearLayout
+    private val navRow: View
+    private val grip: View
+    private val statsView: TextView = ctx.label("", 10.5f, Theme.TEXT3)
+    private val statusView: TextView = ctx.label("", 12.5f, Theme.TEXT, Theme.medium, Gravity.CENTER)
+    private val tileBtn: View
 
     init {
         orientation = VERTICAL
-        val bg = GlassPanel(ctx).apply { cornerDp = 24f; density = 2f }
-        // everything lives inside one rounded glass container
+        val bg = GlassPanel(ctx).apply { cornerDp = 22f; density = 2f }
         val col = LinearLayout(ctx).apply { orientation = VERTICAL }
         bg.addView(col, FrameLayout.LayoutParams(-1, -2))
 
         // title bar
-        val bar = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(14.dpi, 0, 6.dpi, 0) }
-        bar.addView(ctx.label(title, 13.5f, Theme.TEXT, Theme.medium), LayoutParams(0, -2, 1f))
-        if (Prefs_files()) bar.addView(btn(ctx, Icon.FILES) { listener?.onFiles() }, LayoutParams(40.dpi, 40.dpi))
-        bar.addView(btn(ctx, Icon.CLOSE) { listener?.onClose() }, LayoutParams(40.dpi, 40.dpi))
-        col.addView(bar, LayoutParams(-1, 42.dpi))
+        bar = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(12.dpi, 0, 4.dpi, 0) }
+        val titles = LinearLayout(ctx).apply { orientation = VERTICAL }
+        titles.addView(ctx.label(title, 13f, Theme.TEXT, Theme.medium).also { it.maxLines = 1; it.ellipsize = android.text.TextUtils.TruncateAt.END })
+        titles.addView(statsView)
+        bar.addView(titles, LayoutParams(0, -2, 1f))
+        bar.addView(btn(ctx, Icon.EXPAND) { listener?.onFitWidth() }, LayoutParams(34.dpi, 36.dpi))
+        bar.addView(btn(ctx, Icon.SNAP) { listener?.onSnap() }, LayoutParams(34.dpi, 36.dpi))
+        tileBtn = btn(ctx, Icon.GRID) { listener?.onTile() }
+        tileBtn.visibility = GONE
+        bar.addView(tileBtn, LayoutParams(34.dpi, 36.dpi))
+        if (Prefs.moduleOn(Prefs.Module.FILES, true)) bar.addView(btn(ctx, Icon.FILES) { listener?.onFiles() }, LayoutParams(34.dpi, 36.dpi))
+        bar.addView(btn(ctx, Icon.CLOSE) { listener?.onClose() }, LayoutParams(36.dpi, 36.dpi))
+        col.addView(bar, LayoutParams(-1, 40.dpi))
         attachDrag(bar)
 
         videoBox = FrameLayout(ctx)
         videoBox.clipToOutline = true
         videoBox.outlineProvider = object : ViewOutlineProvider() {
-            override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, 14f.dp) }
+            override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, 12f.dp) }
         }
+        videoBox.setBackgroundColor(0xFF000000.toInt())
         videoBox.addView(texture, FrameLayout.LayoutParams(-1, -1))
-        col.addView(videoBox, LayoutParams(-1, 0).also { it.setMargins(8.dpi, 0, 8.dpi, 0) })
+        statusView.visibility = GONE
+        statusView.setPadding(16.dpi, 0, 16.dpi, 0)
+        videoBox.addView(statusView, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        col.addView(videoBox, LayoutParams(-1, 0).also { it.setMargins(SIDE.dpi, 0, SIDE.dpi, 0) })
 
         if (controlOn) {
             val nav = LinearLayout(ctx).apply { gravity = Gravity.CENTER }
-            nav.addView(btn(ctx, Icon.BACK) { listener?.onNav(InputInjector.NAV_BACK) }, LayoutParams(0, 42.dpi, 1f))
-            nav.addView(btn(ctx, Icon.SQUARE) { listener?.onNav(InputInjector.NAV_HOME) }, LayoutParams(0, 42.dpi, 1f))
-            nav.addView(btn(ctx, Icon.RECENTS) { listener?.onNav(InputInjector.NAV_RECENTS) }, LayoutParams(0, 42.dpi, 1f))
-            nav.addView(btn(ctx, Icon.BELL) { listener?.onNav(InputInjector.NAV_NOTIFICATIONS) }, LayoutParams(0, 42.dpi, 1f))
-            col.addView(nav, LayoutParams(-1, 44.dpi))
-        } else col.addView(View(ctx), LayoutParams(-1, 8.dpi))
+            nav.addView(btn(ctx, Icon.BACK) { listener?.onNav(InputInjector.NAV_BACK) }, LayoutParams(0, 38.dpi, 1f))
+            nav.addView(btn(ctx, Icon.SQUARE) { listener?.onNav(InputInjector.NAV_HOME) }, LayoutParams(0, 38.dpi, 1f))
+            nav.addView(btn(ctx, Icon.RECENTS) { listener?.onNav(InputInjector.NAV_RECENTS) }, LayoutParams(0, 38.dpi, 1f))
+            nav.addView(btn(ctx, Icon.BELL) { listener?.onNav(InputInjector.NAV_NOTIFICATIONS) }, LayoutParams(0, 38.dpi, 1f))
+            col.addView(nav, LayoutParams(-1, 40.dpi))
+            navRow = nav
+        } else {
+            navRow = View(ctx)
+            col.addView(navRow, LayoutParams(-1, 8.dpi))
+        }
 
         addView(bg, LayoutParams(-1, -2))
 
@@ -81,25 +110,42 @@ class ViewerWindow(ctx: Context, title: String, private val controlOn: Boolean) 
             override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
         }
         texture.setOnTouchListener { v, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) listener?.onFocus()
             if (controlOn) listener?.onTouch(ev, v.width, v.height)
             true
         }
-        // resize with a two-finger-free corner grip drawn on the bar's far edge
-        addView(CornerGrip(ctx), LayoutParams(-1, 18.dpi))
+        grip = CornerGrip(ctx)
+        addView(grip, LayoutParams(-1, 16.dpi))
     }
 
-    private fun Prefs_files() = com.unicosystem.app.core.Prefs.moduleOn(com.unicosystem.app.core.Prefs.Module.FILES, true)
-
     fun setRemoteSize(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
         rw = w; rh = h
         videoBox.requestLayout()
         requestLayout()
     }
 
+    /** Everything that is not video, in px (title bar, nav row, grip). */
+    fun chromeHeight(): Int = 40.dpi + (if (controlOn) 40.dpi else 8.dpi) + 16.dpi
+    fun sidePadding(): Int = (SIDE * 2).dpi
+
+    fun setStatus(s: String?) {
+        post {
+            statusView.text = s ?: ""
+            statusView.visibility = if (s.isNullOrEmpty()) GONE else VISIBLE
+        }
+    }
+
+    fun setStats(framesPerSec: Int, dropped: Int) {
+        post { statsView.text = if (dropped > 0) "$framesPerSec fps · $dropped dropped" else "$framesPerSec fps" }
+    }
+
+    fun setTileVisible(on: Boolean) { post { tileBtn.visibility = if (on) VISIBLE else GONE } }
+
     override fun onMeasure(wSpec: Int, hSpec: Int) {
         // keep the video's aspect ratio whatever the window width is
         val width = MeasureSpec.getSize(wSpec)
-        val videoW = width - 16.dpi - 0
+        val videoW = width - sidePadding()
         val videoH = (videoW.toFloat() * rh / rw).toInt()
         val lp = videoBox.layoutParams
         if (lp.height != videoH) { lp.height = videoH; videoBox.layoutParams = lp }
@@ -107,7 +153,7 @@ class ViewerWindow(ctx: Context, title: String, private val controlOn: Boolean) 
     }
 
     private fun btn(ctx: Context, icon: Icon, click: () -> Unit): View {
-        val v = IconView(ctx, icon, Theme.TEXT, 20f)
+        val v = IconView(ctx, icon, Theme.TEXT, 18f)
         v.setOnClickListener { click() }
         return v
     }
@@ -116,7 +162,7 @@ class ViewerWindow(ctx: Context, title: String, private val controlOn: Boolean) 
         var lx = 0f; var ly = 0f
         v.setOnTouchListener { _, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { lx = e.rawX; ly = e.rawY; true }
+                MotionEvent.ACTION_DOWN -> { lx = e.rawX; ly = e.rawY; listener?.onFocus(); true }
                 MotionEvent.ACTION_MOVE -> {
                     listener?.onMove((e.rawX - lx).toInt(), (e.rawY - ly).toInt()); lx = e.rawX; ly = e.rawY; true
                 }
@@ -131,7 +177,7 @@ class ViewerWindow(ctx: Context, title: String, private val controlOn: Boolean) 
         private var startX = 0f
         private var startW = 0
         override fun onDraw(cv: Canvas) {
-            cv.drawRoundRect(width / 2f - 22f.dp, height / 2f - 2f.dp, width / 2f + 22f.dp, height / 2f + 2f.dp, 2f.dp, 2f.dp, p)
+            cv.drawRoundRect(width / 2f - 20f.dp, height / 2f - 2f.dp, width / 2f + 20f.dp, height / 2f + 2f.dp, 2f.dp, 2f.dp, p)
         }
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
@@ -140,5 +186,9 @@ class ViewerWindow(ctx: Context, title: String, private val controlOn: Boolean) 
             }
             return true
         }
+    }
+
+    companion object {
+        private const val SIDE = 6
     }
 }

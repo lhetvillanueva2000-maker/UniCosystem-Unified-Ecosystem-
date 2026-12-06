@@ -30,6 +30,7 @@ object Theme {
     val accentCount: Int get() = accents.size
 
     fun withAlpha(c: Int, a: Float): Int = Color.argb((a * 255).toInt().coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
+    fun alphaOf(c: Int): Float = Color.alpha(c) / 255f
 
     fun mix(a: Int, b: Int, t: Float): Int {
         val k = t.coerceIn(0f, 1f)

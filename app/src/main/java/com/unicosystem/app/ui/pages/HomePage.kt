@@ -17,6 +17,8 @@ import com.unicosystem.app.core.shizuku.Priv
 import com.unicosystem.app.feature.clipboard.ClipboardSync
 import com.unicosystem.app.feature.screen.ScreenViewer
 import com.unicosystem.app.service.EcosystemService
+import com.unicosystem.app.ui.MainActivity
+import com.unicosystem.app.ui.kit.FlowGrid
 import com.unicosystem.app.ui.kit.GlassButton
 import com.unicosystem.app.ui.kit.GlassPanel
 import com.unicosystem.app.ui.kit.GlassRow
@@ -32,8 +34,8 @@ import com.unicosystem.app.ui.kit.label
 class HomePage(ctx: Context) : Page(ctx) {
     private val scaffold = Scaffold(ctx, "UniCosystem", "One ecosystem, all your devices")
     override val view: View get() = scaffold
-    private val count: TextView = label("0", 64f, Theme.TEXT, Theme.light)
-    private val countLabel: TextView = label("devices linked", 15f, Theme.TEXT2)
+    private val count: TextView = label("0", 52f, Theme.TEXT, Theme.light)
+    private val countLabel: TextView = label("devices linked", 14f, Theme.TEXT2)
     private val stateLabel: TextView = label("", 13f, Theme.TEXT3)
     private val ram = stat("RAM")
     private val cpu = stat("CPU")
@@ -46,13 +48,13 @@ class HomePage(ctx: Context) : Page(ctx) {
     private val privListener: () -> Unit = { refresh() }
 
     private fun stat(name: String): Pair<TextView, TextView> =
-        label("–", 20f, Theme.TEXT, Theme.medium) to label(name, 12f, Theme.TEXT3)
+        label("–", 18f, Theme.TEXT, Theme.medium) to label(name, 11.5f, Theme.TEXT3)
 
     init {
         val c = scaffold.content
         // hero
-        val hero = GlassPanel(ctx).apply { cornerDp = 32f; tint = Theme.accent }
-        val hv = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(24.dpi, 22.dpi, 24.dpi, 22.dpi) }
+        val hero = GlassPanel(ctx).apply { cornerDp = 28f; tint = Theme.accent }
+        val hv = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(20.dpi, 18.dpi, 20.dpi, 18.dpi) }
         val top = hbox()
         val left = vbox()
         left.add(count)
@@ -64,9 +66,9 @@ class HomePage(ctx: Context) : Page(ctx) {
         top.add(right)
         hv.add(top)
         val btns = hbox()
-        btns.add(GlassButton(ctx, "Connections", primary = true) { host.selectTab(1) }, w = 0, weight = 1f, right = 10)
+        btns.add(GlassButton(ctx, "Connections", primary = true) { host.selectTab(MainActivity.TAB_DEVICES) }, w = 0, weight = 1f, right = 10)
         btns.add(GlassButton(ctx, "Modules") { host.push(ModulesPage(ctx)) }, w = 0, weight = 1f)
-        hv.add(btns, top = 20)
+        hv.add(btns, top = 16)
         hero.addView(hv, FrameLayout.LayoutParams(-1, -2))
         c.add(hero, bottom = 16)
 
@@ -74,30 +76,35 @@ class HomePage(ctx: Context) : Page(ctx) {
 
         // quick actions
         c.add(sectionLabel("Quick actions"), bottom = 10)
-        val r1 = hbox()
-        r1.add(tile(Icon.CLIPBOARD, "Send clipboard") {
+        // a wrapping grid: 2 columns on a phone, 3-4 on a tablet or in landscape
+        val grid = FlowGrid(ctx, minCellDp = 148, maxCols = 4)
+        grid.addView(tile(Icon.CLIPBOARD, "Send clipboard") {
             if (Hub.peers().isEmpty()) host.toast("No linked devices yet")
             else if (!ClipboardSync.sendCurrentNow()) host.toast("Copy something first")
             else host.toast("Sent")
-        }, w = 0, weight = 1f, right = 10)
-        r1.add(tile(Icon.SCREEN, "View a screen") {
+        })
+        grid.addView(tile(Icon.SCREEN, "View a screen") {
             pickDevice(ctx, host, "View which screen?") { ScreenViewer.request(it) }
-        }, w = 0, weight = 1f)
-        c.add(r1, bottom = 10)
-        val r2 = hbox()
-        r2.add(tile(Icon.FILES, "Send files") {
+        })
+        grid.addView(tile(Icon.FILES, "Send files") {
             pickDevice(ctx, host, "Send to…") { host.pickFiles(it) }
-        }, w = 0, weight = 1f, right = 10)
-        r2.add(tile(Icon.BOLT, "Clean memory") {
+        })
+        grid.addView(tile(Icon.CONTROL, "Control a device") { host.selectTab(MainActivity.TAB_CONTROL) })
+        grid.addView(tile(Icon.LOCATION, "Find a device") {
+            pickDevice(ctx, host, "Find which device?") { com.unicosystem.app.feature.remote.Remote.findDevice(ctx, it) { msg -> host.toast(msg) } }
+        })
+        grid.addView(tile(Icon.TOOLS, "All tools") { host.selectTab(MainActivity.TAB_TOOLS) })
+        grid.addView(tile(Icon.HAND, "Gestures Studio") { host.push(GesturesPage(ctx)) })
+        grid.addView(tile(Icon.BOLT, "Clean memory") {
             host.toast("Cleaning…")
             Optimizer.clean(ctx, 2) { host.toast(it) }
-        }, w = 0, weight = 1f)
-        c.add(r2, bottom = 18)
+        })
+        c.add(grid, bottom = 18)
 
         // pulse
         c.add(sectionLabel("System pulse"), bottom = 10)
-        val pulse = GlassPanel(ctx).apply { cornerDp = 26f }
-        val pr = LinearLayout(ctx).apply { setPadding(10.dpi, 18.dpi, 10.dpi, 18.dpi) }
+        val pulse = GlassPanel(ctx).apply { cornerDp = 24f }
+        val pr = LinearLayout(ctx).apply { setPadding(8.dpi, 14.dpi, 8.dpi, 14.dpi) }
         for (s in listOf(ram, cpu, bat, thermal)) {
             val col = vbox()
             col.gravity = Gravity.CENTER_HORIZONTAL
@@ -118,21 +125,21 @@ class HomePage(ctx: Context) : Page(ctx) {
     }
 
     private fun tile(icon: Icon, title: String, click: () -> Unit): GlassPanel {
-        val p = GlassPanel(ctx).apply { cornerDp = 26f; pressable = true; setOnClickListener { click() } }
+        val p = GlassPanel(ctx).apply { cornerDp = 22f; pressable = true; setOnClickListener { click() } }
         val col = vbox()
-        col.setPadding(18.dpi, 18.dpi, 18.dpi, 18.dpi)
-        col.add(IconView(ctx, icon, Theme.TEXT, 26f), w = 36.dpi, h = 36.dpi)
-        col.add(label(title, 15.5f, Theme.TEXT, Theme.medium), top = 12)
+        col.setPadding(14.dpi, 14.dpi, 14.dpi, 14.dpi)
+        col.add(IconView(ctx, icon, Theme.TEXT, 22f, animated = true), w = 30.dpi, h = 30.dpi)
+        col.add(label(title, 14f, Theme.TEXT, Theme.medium), top = 10)
         p.addView(col, FrameLayout.LayoutParams(-1, -2))
         return p
     }
 
     private fun shizukuText(): String = when (Priv.state) {
-        Priv.State.READY -> "Running · full control, silent permissions"
+        Priv.State.READY -> "Running · live touch, cleanup and some toggles"
         Priv.State.CONNECTING -> "Connecting…"
         Priv.State.NEEDS_PERMISSION -> "Needs your OK · tap to set up"
         Priv.State.NOT_RUNNING -> "Installed but not running · optional"
-        Priv.State.NOT_INSTALLED -> "Not installed · optional, adds live touch + cleanup"
+        Priv.State.NOT_INSTALLED -> "Not installed · optional, adds live touch + cleanup (not root)"
     }
 
     private fun refresh() {

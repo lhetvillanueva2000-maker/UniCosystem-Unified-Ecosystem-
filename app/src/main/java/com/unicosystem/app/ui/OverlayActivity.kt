@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import com.unicosystem.app.core.Metrics
 import com.unicosystem.app.core.dp
 import com.unicosystem.app.core.dpi
 import com.unicosystem.app.ui.kit.GlassPanel
@@ -44,10 +45,18 @@ abstract class OverlayActivity : Activity() {
             if (dismissOnScrim && e.actionMasked == MotionEvent.ACTION_UP) finish()
             true
         }
-        panel = GlassPanel(this).apply { cornerDp = 34f; density = 2.2f; setOnTouchListener { _, _ -> true } }
-        body = vbox().apply { setPadding(24.dpi, 24.dpi, 24.dpi, 24.dpi) }
+        panel = object : GlassPanel(this) {
+            override fun onMeasure(w: Int, h: Int) {
+                // keep the panel phone-sized on tablets and in landscape
+                val maxW = Metrics.MAX_SHEET_DP.dp.toInt()
+                val ww = if (MeasureSpec.getSize(w) > maxW) MeasureSpec.makeMeasureSpec(maxW, MeasureSpec.EXACTLY) else w
+                val maxH = (resources.displayMetrics.heightPixels * 0.9f).toInt()
+                super.onMeasure(ww, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST))
+            }
+        }.apply { cornerDp = 30f; density = 2.2f; setOnTouchListener { _, _ -> true } }
+        body = vbox().apply { setPadding(20.dpi, 20.dpi, 20.dpi, 20.dpi) }
         panel.addView(body, FrameLayout.LayoutParams(-1, -2))
-        val lp = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
+        val lp = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         lp.setMargins(12.dpi, 0, 12.dpi, 12.dpi)
         root.addView(panel, lp)
         setContentView(root)

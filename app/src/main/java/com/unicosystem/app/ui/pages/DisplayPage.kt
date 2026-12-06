@@ -82,7 +82,7 @@ class ScaledPreview(ctx: Context, private val inner: View, private val interacti
 
 /** Display tab: AOD and the fingerprint target, side by side as two sub-tabs. */
 class DisplayPage(ctx: Context) : Page(ctx) {
-    private val scaffold = Scaffold(ctx, "Display", "Lock screen, always-on and fingerprint")
+    private val scaffold = Scaffold(ctx, "Display", "Lock screen, always-on and fingerprint", back = { host.pop() })
     override val view: View get() = scaffold
     private val holder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     private var aodPreview: AodView? = null

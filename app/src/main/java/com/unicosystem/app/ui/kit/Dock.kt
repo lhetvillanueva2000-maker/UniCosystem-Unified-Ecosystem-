@@ -11,6 +11,7 @@ import android.graphics.Shader
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
+import com.unicosystem.app.core.Metrics
 import com.unicosystem.app.core.dp
 import com.unicosystem.app.core.sp
 import kotlin.math.abs
@@ -22,7 +23,7 @@ class DockItem(val label: String, val icon: Icon)
  * "blob" that snaps to the selected tab with spring physics, and in Liquid mode the blob stretches
  * with its speed and the rim refracts the content underneath.
  */
-class DockView(ctx: Context, private val items: List<DockItem>, private val onSelect: (Int) -> Unit) : View(ctx), Choreographer.FrameCallback {
+open class DockView(ctx: Context, private val items: List<DockItem>, private val onSelect: (Int) -> Unit) : View(ctx), Choreographer.FrameCallback {
     var selected = 0
         private set
     val backdrop = Backdrop(this)
@@ -34,8 +35,9 @@ class DockView(ctx: Context, private val items: List<DockItem>, private val onSe
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val blob = Paint(Paint.ANTI_ALIAS_FLAG)
     private val blobEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Theme.medium; textSize = 11f.sp }
-    private val iconPaint = Icons.paint(Theme.TEXT, 1.9f.dp)
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Theme.medium; textSize = 10.5f.sp }
+    private val iconPaint = Icons.paint(Theme.TEXT, 1.8f.dp)
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
 
     // spring state (in item units)
     private var pos = 0f
@@ -47,9 +49,15 @@ class DockView(ctx: Context, private val items: List<DockItem>, private val onSe
     private var lastNs = 0L
     private var bounce = 0f
     private var bounceV = 0f
+    private val custom = arrayOfNulls<android.graphics.drawable.Drawable>(items.size)
+    private var customVersion = -1
+
+    override fun verifyDrawable(who: android.graphics.drawable.Drawable): Boolean = custom.any { it === who } || super.verifyDrawable(who)
 
     override fun onMeasure(w: Int, h: Int) {
-        setMeasuredDimension(MeasureSpec.getSize(w), 72f.dp.toInt())
+        // fill the width on phones, but never wider than DOCK_MAX_W (tablets / landscape)
+        val maxW = Metrics.DOCK_MAX_W.dp.toInt()
+        setMeasuredDimension(minOf(MeasureSpec.getSize(w), maxW), Metrics.DOCK_H.dp.toInt())
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
@@ -130,6 +138,13 @@ class DockView(ctx: Context, private val items: List<DockItem>, private val onSe
         c.drawRoundRect(rect, h / 2f, h / 2f, base)
         c.drawRoundRect(rect, h / 2f, h / 2f, fill)
 
+        if (customVersion != CustomIcons.version) {
+            customVersion = CustomIcons.version
+            for (k in items.indices) {
+                (custom[k] as? android.graphics.drawable.Animatable)?.stop()
+                custom[k] = CustomIcons.load(context, items[k].icon)?.also { d -> d.callback = this }
+            }
+        }
         val iw = itemW()
         // highlight blob
         val stretch = if (liquid) (abs(vel) * 0.10f).coerceAtMost(0.45f) else 0f
@@ -151,9 +166,9 @@ class DockView(ctx: Context, private val items: List<DockItem>, private val onSe
                 intArrayOf(Theme.withAlpha(Theme.WHITE, 0.65f), Theme.withAlpha(Theme.WHITE, 0.05f), Theme.withAlpha(Theme.WHITE, 0.4f)),
                 floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
             c.drawRoundRect(bl, bt, br, bb, rr, rr, blobEdge)
-            val gp = Paint(Paint.ANTI_ALIAS_FLAG)
-            gp.shader = RadialGradient(cx, bb, iw, Theme.withAlpha(Theme.accent, 0.35f), 0, Shader.TileMode.CLAMP)
-            c.save(); c.clipRect(bl, bt, br, bb); c.drawRect(bl, bt, br, bb, gp); c.restore()
+            // accent glow follows the pill's rounded shape (v1 drew a clipped rectangle -> square corners)
+            glow.shader = RadialGradient(cx, bb, iw, Theme.withAlpha(Theme.accent, 0.35f), 0, Shader.TileMode.CLAMP)
+            c.drawRoundRect(bl, bt, br, bb, rr, rr, glow)
         }
 
         // items
@@ -168,7 +183,12 @@ class DockView(ctx: Context, private val items: List<DockItem>, private val onSe
             c.save()
             c.translate(x, h * 0.37f)
             c.scale(scale, scale)
-            Icons.draw(c, it.icon, 0f, 0f, 25f.dp, iconPaint)
+            val d = custom[i]
+            if (d != null) {
+                val half = 13f.dp.toInt()
+                d.setBounds(-half, -half, half, half); d.draw(c)
+                (d as? android.graphics.drawable.Animatable)?.let { a -> if (!a.isRunning) a.start() }
+            } else Icons.draw(c, it.icon, 0f, 0f, 22f.dp, iconPaint)
             c.restore()
             text.color = col
             text.isFakeBoldText = sel > 0.5f

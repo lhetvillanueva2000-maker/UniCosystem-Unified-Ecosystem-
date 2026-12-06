@@ -75,6 +75,7 @@ object ClipboardSync {
         lastHash = h
         val pkt = PacketWriter().str(text).str(h).build()
         Hub.broadcast(Msg.CLIP, pkt)
+        ClipHistory.add(text, "Sent")
         Diag.log("clip", "sent ${text.length} chars")
     }
 
@@ -98,6 +99,7 @@ object ClipboardSync {
         val h = r.str()
         if (text.length > maxChars) return
         lastHash = h // prevents echoing it straight back
+        ClipHistory.add(text, "From ${link.peerName}")
         Ui.post {
             try {
                 cm?.setPrimaryClip(ClipData.newPlainText("UniCosystem", text))

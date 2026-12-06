@@ -98,7 +98,8 @@ object RemoteFiles {
 
     // ---- host side --------------------------------------------------------------------------
 
-    private fun allowed(link: PeerLink) = ScreenState.hostingPeer == link.peerId
+    private fun allowed(link: PeerLink) = ScreenState.hostingPeer == link.peerId &&
+        com.unicosystem.app.feature.remote.Features.policy("browse") != com.unicosystem.app.feature.remote.Policy.NEVER
 
     private fun tokenOk(t: String) =
         t.startsWith("content://media/external/images/media/") ||

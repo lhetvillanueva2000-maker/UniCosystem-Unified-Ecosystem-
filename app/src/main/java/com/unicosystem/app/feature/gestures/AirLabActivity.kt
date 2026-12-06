@@ -46,11 +46,37 @@ class AirLabActivity : Activity() {
         if (w != null && w.canGoBack()) w.goBack() else finish()
     }
 
-    override fun onPause() { web?.onPause(); super.onPause() }
-    override fun onResume() { super.onResume(); web?.onResume() }
+    private var stopped = false
+
+    /** Music, sounds and the camera stop the moment the Studio is not on screen. */
+    private fun stopMedia(w: WebView) {
+        w.evaluateJavascript("try{window.uniStopAllMedia&&window.uniStopAllMedia();window.uniStopCamera&&window.uniStopCamera();}catch(e){}", null)
+    }
+
+    override fun onPause() {
+        web?.let { stopMedia(it); it.onPause() }
+        stopped = true
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val w = web ?: return
+        w.onResume()
+        if (stopped) {
+            stopped = false
+            // fresh start: camera comes back via autostart, music stays off until tapped again
+            w.reload()
+        }
+    }
 
     override fun onDestroy() {
-        web?.let { (it.parent as? FrameLayout)?.removeView(it); it.destroy() }
+        web?.let {
+            stopMedia(it)
+            it.loadUrl("about:blank")
+            (it.parent as? FrameLayout)?.removeView(it)
+            it.destroy()
+        }
         web = null
         super.onDestroy()
     }

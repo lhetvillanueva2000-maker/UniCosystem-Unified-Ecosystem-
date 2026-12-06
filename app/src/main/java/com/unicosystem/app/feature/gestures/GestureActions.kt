@@ -57,7 +57,9 @@ object GestureActions {
         GestureAction("ANSWER", "Answer call"),
         GestureAction("END_CALL", "End call"),
         GestureAction("SEND_CLIPBOARD", "Send clipboard to my devices"),
-        GestureAction("ISLAND_TEST", "Flash the island")
+        GestureAction("ISLAND_TEST", "Flash the island"),
+        GestureAction("REMOTE", "Do it on my other device"),
+        GestureAction("VOICE", "Listen for a voice gesture")
     )
 
     fun actionFor(eventId: String): String {
@@ -87,7 +89,7 @@ object GestureActions {
             if (now > armedUntil) return
             armedUntil = now + 4000
         }
-        perform(ctx, actionFor(eventId))
+        performFor(ctx, eventId)
     }
 
     // ---- actions ----------------------------------------------------------------------------
@@ -108,6 +110,18 @@ object GestureActions {
     private fun global(code: Int, fallbackKey: Int = -1) {
         if (UniAccessibilityService.global(code)) return
         if (fallbackKey > 0 && Priv.isReady) Priv.key(fallbackKey)
+    }
+
+    /** Like [perform], but "REMOTE" forwards the gesture to the chosen other device. */
+    fun performFor(ctx: Context, eventId: String) {
+        val act = actionFor(eventId)
+        if (act != "REMOTE") { perform(ctx, act); return }
+        val peers = com.unicosystem.app.core.net.Hub.peers()
+        val target = peers.firstOrNull { it.peerId == Prefs.str("air_remote_target", "") } ?: peers.firstOrNull()
+        if (target == null) { IslandController.eco("No device linked", "Air gesture not sent"); return }
+        com.unicosystem.app.feature.remote.Remote.request(target, "air_remote", "gesture", org.json.JSONObject().put("event", eventId)) { r ->
+            IslandController.eco(target.peerName, if (r.ok) r.message else r.message)
+        }
     }
 
     fun perform(ctx: Context, id: String) {
@@ -136,6 +150,7 @@ object GestureActions {
             "END_CALL" -> try { if (Perms.answerCalls(ctx)) (ctx.getSystemService(Context.TELECOM_SERVICE) as TelecomManager).endCall() } catch (_: Throwable) {}
             "SEND_CLIPBOARD" -> ClipboardSync.sendCurrentNow()
             "ISLAND_TEST" -> IslandController.test("Gesture", "It works")
+            "VOICE" -> com.unicosystem.app.feature.voice.VoiceGestures.listenOnce(ctx)
         }
     }
 }

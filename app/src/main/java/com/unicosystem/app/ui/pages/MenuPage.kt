@@ -20,6 +20,8 @@ class MenuPage(ctx: Context) : Page(ctx) {
             scaffold.content.add(r, bottom = 10)
         }
         item(Icon.HAND, "Air gestures", "Hand control, offscreen mode, the Experimental Lab") { GesturesPage(ctx) }
+        item(Icon.DISPLAY, "Display & lock screen", "Always-on display, fingerprint target, lock screen") { DisplayPage(ctx) }
+        item(Icon.WAVE, "Voice gestures", "Say a phrase, a drawn movement plays") { VoicePage(ctx) }
         item(Icon.MODULES, "Modules", "Every feature, one switch each") { ModulesPage(ctx) }
         item(Icon.BOLT, "Optimizer", "Clean memory, see what is heavy") { OptimizerPage(ctx) }
         item(Icon.SLIDERS, "Settings", "Glass style, colours, quality, clipboard") { SettingsPage(ctx) }

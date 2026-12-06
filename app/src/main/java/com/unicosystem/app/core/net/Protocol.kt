@@ -27,6 +27,9 @@ object Msg {
     const val SCREEN_KEYREQ = 0x34
     const val INPUT = 0x35
     const val SCREEN_DENY = 0x36
+    const val SCREEN_FEEDBACK = 0x37  // viewer -> host, once a second: what arrived, what was dropped, backlog
+    const val SCREEN_CLOSE = 0x38     // viewer -> host: "I closed the window, stop sharing"
+    const val SCREEN_LIMIT = 0x39     // viewer -> host: "my decoder can only show up to w x h"
 
     const val LS_REQ = 0x40
     const val LS_RESP = 0x41
@@ -42,6 +45,24 @@ object Msg {
     const val AUTH_FAIL = 0x55
 
     const val SPEAKER = 0x60
+
+    // remote command bus (v2)
+    const val CTL_REQ = 0x61
+    const val CTL_RESP = 0x62
+    const val EVENT = 0x63
+    const val CAM_FRAME = 0x64
+    const val AUDIO_FRAME = 0x65
+
+    /**
+     * Send priority. 0 = input / control (always first), 1 = live media and state,
+     * 2 = bulk data. Messages that must stay in order with bulk data (FILE_END after the last
+     * FILE_CHUNK) share the bulk lane.
+     */
+    fun priority(type: Int): Int = when (type) {
+        SCREEN_FRAME, SCREEN_CFG, CAM_FRAME, AUDIO_FRAME, STATE -> 1
+        FILE_CHUNK, FILE_END, FILE_CANCEL, THUMB_RESP, LS_RESP -> 2
+        else -> 0
+    }
 }
 
 /** Helpers to build / parse payloads without boilerplate. */

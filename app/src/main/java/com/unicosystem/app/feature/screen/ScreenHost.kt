@@ -33,8 +33,21 @@ object ScreenHost {
         Hub.on(Msg.INPUT) { l, b ->
             if (ScreenState.hostingPeer == l.peerId && controlAllowed) InputInjector.handle(app, b)
         }
-        Hub.on(Msg.SCREEN_STOP) { l, _ ->
+        // Viewer closed its window. (SCREEN_STOP is only ever host -> viewer: before v2 both sides
+        // registered a SCREEN_STOP handler and the viewer's replaced the host's, so the X button
+        // never stopped the share.)
+        Hub.on(Msg.SCREEN_CLOSE) { l, _ ->
             if (ScreenState.hostingPeer == l.peerId) ScreenCaptureService.stop(app)
+            else if (pending?.link?.peerId == l.peerId) { pending = null; Notif.cancel(app, Notif.ID_ALERT_BASE + 1) }
+        }
+        Hub.on(Msg.SCREEN_FEEDBACK) { l, b ->
+            if (ScreenState.hostingPeer == l.peerId) ScreenCaptureService.instance?.onFeedback(b)
+        }
+        Hub.on(Msg.SCREEN_LIMIT) { l, b ->
+            if (ScreenState.hostingPeer == l.peerId) {
+                val r = PacketReader(b)
+                ScreenCaptureService.instance?.onViewerLimit(r.int(), r.int())
+            }
         }
     }
 
@@ -44,7 +57,13 @@ object ScreenHost {
         val short = r.int()
         val mbps = r.int()
         val control = r.bool()
-        if (!Prefs.moduleOn(Prefs.Module.SCREEN, true) || ScreenState.hostingPeer != null) {
+        if (ScreenState.hostingPeer == link.peerId) {
+            // Same viewer asked again (its window was re-opened): resend the setup and a keyframe.
+            ScreenCaptureService.instance?.resync()
+            return
+        }
+        val pol = com.unicosystem.app.feature.remote.Features.policy("screen")
+        if (!Prefs.moduleOn(Prefs.Module.SCREEN, true) || ScreenState.hostingPeer != null || pol == com.unicosystem.app.feature.remote.Policy.NEVER) {
             link.send(Msg.SCREEN_DENY)
             return
         }

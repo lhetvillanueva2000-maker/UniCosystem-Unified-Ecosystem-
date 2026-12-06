@@ -16,15 +16,78 @@ import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import com.unicosystem.app.core.Metrics
 import com.unicosystem.app.core.dp
 import com.unicosystem.app.core.dpi
 
-/** System bar sizes, updated by the hosting activity. */
+/** System bar + cutout sizes, updated by the hosting activity (see [com.unicosystem.app.ui.Edge]). */
 object Insets {
     @Volatile var top = 0
     @Volatile var bottom = 0
+    @Volatile var left = 0
+    @Volatile var right = 0
     @Volatile var ime = 0
-    val dockSpace: Int get() = (72f.dp + 14f.dp).toInt() + bottom + 28.dpi
+    val dockSpace: Int get() = (Metrics.DOCK_H.dp + 12f.dp).toInt() + bottom + 26.dpi
+}
+
+/** Side padding that keeps content in a centred column of at most [Metrics.MAX_COLUMN_DP]. */
+fun columnPad(totalWidth: Int, minPadDp: Int = Metrics.PAGE_PAD): Int {
+    val min = minPadDp.dpi
+    val avail = totalWidth - Insets.left - Insets.right
+    val extra = (avail - Metrics.MAX_COLUMN_DP.dp.toInt() - min * 2) / 2
+    return min + extra.coerceAtLeast(0)
+}
+
+/**
+ * Lays children out in equal columns that wrap: as many columns of at least [minCellDp] as fit,
+ * capped at [maxCols]. Used for quick-action tiles so they never stretch across a tablet.
+ */
+class FlowGrid(ctx: Context, private val minCellDp: Int = 150, private val maxCols: Int = 4, private val gapDp: Int = 10) : ViewGroup(ctx) {
+    private var cols = 2
+
+    override fun onMeasure(wSpec: Int, hSpec: Int) {
+        val w = MeasureSpec.getSize(wSpec)
+        val gap = gapDp.dpi
+        cols = ((w + gap) / (minCellDp.dpi + gap)).coerceIn(1, maxCols)
+        val cell = (w - gap * (cols - 1)) / cols
+        var total = 0
+        var rowH = 0
+        var i = 0
+        val shown = (0 until childCount).map { getChildAt(it) }.filter { it.visibility != GONE }
+        for (c in shown) {
+            c.measure(MeasureSpec.makeMeasureSpec(cell, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+            rowH = maxOf(rowH, c.measuredHeight)
+            i++
+            if (i % cols == 0 || i == shown.size) { total += rowH + if (i < shown.size) gap else 0; rowH = 0 }
+        }
+        // second pass: make every cell in a row as tall as the tallest one
+        var idx = 0
+        while (idx < shown.size) {
+            val row = shown.subList(idx, minOf(shown.size, idx + cols))
+            val h = row.maxOf { it.measuredHeight }
+            for (c in row) if (c.measuredHeight != h) c.measure(MeasureSpec.makeMeasureSpec(cell, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
+            idx += cols
+        }
+        setMeasuredDimension(w, resolveSize(total, hSpec))
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val gap = gapDp.dpi
+        val w = r - l
+        val cell = (w - gap * (cols - 1)) / cols
+        var x = 0
+        var y = 0
+        var col = 0
+        var rowH = 0
+        for (i in 0 until childCount) {
+            val c = getChildAt(i)
+            if (c.visibility == GONE) continue
+            c.layout(x, y, x + cell, y + c.measuredHeight)
+            rowH = maxOf(rowH, c.measuredHeight)
+            col++
+            if (col == cols) { col = 0; x = 0; y += rowH + gap; rowH = 0 } else x += cell + gap
+        }
+    }
 }
 
 /** Base class of every screen. */
@@ -58,15 +121,15 @@ open class Scaffold(ctx: Context, title: String, subtitle: String? = null, back:
         clipToPadding = false
         content.clipChildren = false
         addView(content, LayoutParams(MATCH, WRAP))
-        content.setPadding(22.dpi, 0, 22.dpi, 0)
+        content.setPadding(Metrics.PAGE_PAD.dpi, 0, Metrics.PAGE_PAD.dpi, 0)
 
         if (back != null) {
-            val b = GlassPanel(ctx).apply { cornerDp = 22f; pressable = true; setOnClickListener { back() } }
-            b.addView(IconView(ctx, Icon.BACK, Theme.TEXT, 22f), FrameLayout.LayoutParams(44.dpi, 44.dpi, android.view.Gravity.CENTER))
-            content.add(b, w = 44.dpi, h = 44.dpi, bottom = 10)
+            val b = GlassPanel(ctx).apply { cornerDp = 20f; pressable = true; setOnClickListener { back() } }
+            b.addView(IconView(ctx, Icon.BACK, Theme.TEXT, 20f), FrameLayout.LayoutParams(40.dpi, 40.dpi, android.view.Gravity.CENTER))
+            content.add(b, w = 40.dpi, h = 40.dpi, bottom = 10)
         }
-        content.add(ctx.pageTitle(title), bottom = if (subtitle == null) 18 else 6)
-        if (subtitle != null) content.add(ctx.body(subtitle), bottom = 20)
+        content.add(ctx.pageTitle(title), bottom = if (subtitle == null) 16 else 4)
+        if (subtitle != null) content.add(ctx.body(subtitle), bottom = 18)
     }
 
     override fun onAttachedToWindow() {
@@ -74,8 +137,15 @@ open class Scaffold(ctx: Context, title: String, subtitle: String? = null, back:
         applyInsets()
     }
 
+    override fun onMeasure(wSpec: Int, hSpec: Int) {
+        // centred, capped column on tablets / landscape
+        val pad = columnPad(MeasureSpec.getSize(wSpec))
+        if (content.paddingLeft != pad) content.setPadding(pad, 0, pad, 0)
+        super.onMeasure(wSpec, hSpec)
+    }
+
     fun applyInsets() {
-        setPadding(0, Insets.top + 18.dpi, 0, Insets.dockSpace)
+        setPadding(Insets.left, Insets.top + 14.dpi, Insets.right, Insets.dockSpace)
     }
 }
 

@@ -21,13 +21,49 @@ object Ui {
     }
 }
 
+/**
+ * Sizes. [dp] follows the user's "Interface size" (Settings), so the whole UI can be made smaller or
+ * larger in one go; [dpRaw] is the plain physical dp for things that must keep a real size (camera
+ * cutout alignment, touch slop). [sp] scales text the same way, on top of the system font size.
+ */
+object Metrics {
+    /** User interface scale, 0.8 .. 1.3. Read from [Prefs.uiScale]; refreshed by [reload]. */
+    @Volatile var scale = 1f
+        private set
+
+    /** Content never gets wider than this on tablets / landscape; it is centred instead. */
+    const val MAX_COLUMN_DP = 640
+    /** Bottom sheets and pop-up panels on big screens. */
+    const val MAX_SHEET_DP = 600
+
+    // size tokens (dp, before scaling). v1 used 52 dp buttons / 46 dp segments, which read as too big.
+    const val BUTTON_H = 44
+    const val FIELD_H = 46
+    const val SEGMENT_H = 40
+    const val CHIP_H = 34
+    const val SLIDER_H = 36
+    const val SWITCH_W = 46
+    const val SWITCH_H = 28
+    const val ROW_ICON = 34
+    const val DOCK_H = 62
+    const val DOCK_MAX_W = 520
+    const val PAGE_PAD = 18
+
+    fun reload() {
+        scale = try { Prefs.uiScale.coerceIn(0.8f, 1.3f) } catch (_: Throwable) { 1f }
+    }
+}
+
 val Number.dp: Float get() = TypedValue.applyDimension(
     TypedValue.COMPLEX_UNIT_DIP, this.toFloat(), Resources.getSystem().displayMetrics
-)
+) * Metrics.scale
 val Number.dpi: Int get() = this.dp.toInt()
+val Number.dpRaw: Float get() = TypedValue.applyDimension(
+    TypedValue.COMPLEX_UNIT_DIP, this.toFloat(), Resources.getSystem().displayMetrics
+)
 val Number.sp: Float get() = TypedValue.applyDimension(
     TypedValue.COMPLEX_UNIT_SP, this.toFloat(), Resources.getSystem().displayMetrics
-)
+) * Metrics.scale
 
 fun View.dpf(v: Number): Float = v.dp
 

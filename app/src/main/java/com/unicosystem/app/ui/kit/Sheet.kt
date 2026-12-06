@@ -10,6 +10,7 @@ import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import com.unicosystem.app.core.Metrics
 import com.unicosystem.app.core.dp
 import com.unicosystem.app.core.dpi
 
@@ -36,7 +37,7 @@ class SheetLayer(ctx: Context, private val source: View?) : FrameLayout(ctx) {
         val p = SheetPanel(context, source)
         p.addView(content, FrameLayout.LayoutParams(MATCH, WRAP))
         p.maxFrac = maxHeightFrac
-        val lp = LayoutParams(MATCH, WRAP, Gravity.BOTTOM)
+        val lp = LayoutParams(MATCH, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         lp.setMargins(10.dpi, 0, 10.dpi, 10.dpi + maxOf(Insets.bottom, Insets.ime))
         addView(p, lp)
         panel = p
@@ -95,18 +96,21 @@ class SheetLayer(ctx: Context, private val source: View?) : FrameLayout(ctx) {
     private class SheetPanel(ctx: Context, src: View?) : GlassPanel(ctx) {
         var maxFrac = 0.86f
         init {
-            cornerDp = 34f
+            cornerDp = 30f
             density = 1.5f
             backdrop = Backdrop(this).also { it.source = src }
         }
         override fun onMeasure(w: Int, h: Int) {
             val maxH = (resources.displayMetrics.heightPixels * maxFrac).toInt()
-            super.onMeasure(w, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST))
+            // sheets never get wider than MAX_SHEET_DP (tablets / landscape): centred instead
+            val maxW = Metrics.MAX_SHEET_DP.dp.toInt()
+            val ww = if (MeasureSpec.getSize(w) > maxW) MeasureSpec.makeMeasureSpec(maxW, MeasureSpec.EXACTLY) else w
+            super.onMeasure(ww, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST))
         }
         override fun onTouchEvent(e: MotionEvent): Boolean { return true }
     }
 
     companion object {
-        fun body(ctx: Context): LinearLayout = ctx.vbox().apply { setPadding(24.dpi, 22.dpi, 24.dpi, 24.dpi) }
+        fun body(ctx: Context): LinearLayout = ctx.vbox().apply { setPadding(20.dpi, 20.dpi, 20.dpi, 20.dpi) }
     }
 }

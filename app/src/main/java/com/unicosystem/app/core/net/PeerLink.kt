@@ -11,7 +11,8 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.Socket
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -44,7 +45,10 @@ class PeerLink(val socket: Socket, val initiator: Boolean, private val cb: LinkC
     val rxBytes = AtomicLong()
 
     private val closed = AtomicBoolean(false)
-    private val queue = LinkedBlockingQueue<Out>()
+    /** Three send lanes, see [Msg.priority]. The writer always empties lane 0 first. */
+    private val lanes = Array(3) { ConcurrentLinkedQueue<Out>() }
+    private val laneSize = Array(3) { java.util.concurrent.atomic.AtomicInteger() }
+    private val ready = Semaphore(0)
     private var channel: SecureChannel? = null
     private var transcript = ByteArray(0)
     private var code = ""
@@ -54,28 +58,47 @@ class PeerLink(val socket: Socket, val initiator: Boolean, private val cb: LinkC
     private var pairing = false
     private var secretIssued = false
 
-    val queued: Int get() = queue.size
+    /** Everything waiting to be written. */
+    val queued: Int get() = laneSize[0].get() + laneSize[1].get() + laneSize[2].get()
+    /** Waiting in one lane (0 = control, 1 = media, 2 = bulk). */
+    fun queuedAt(lane: Int): Int = laneSize[lane.coerceIn(0, 2)].get()
 
     fun start() {
         Thread({ runLink() }, "uni-link-" + remoteIp).also { it.isDaemon = true }.start()
     }
 
-    fun send(type: Int, body: ByteArray = ByteArray(0)) {
-        if (!closed.get()) queue.offer(Out(type, body, false))
+    private fun enqueue(o: Out) {
+        val lane = Msg.priority(o.type)
+        lanes[lane].offer(o)
+        laneSize[lane].incrementAndGet()
+        ready.release()
     }
 
-    /** For realtime media: dropped when the link is congested so latency never builds up. */
+    private fun nextOut(): Out? {
+        for (i in 0..2) {
+            val o = lanes[i].poll()
+            if (o != null) { laneSize[i].decrementAndGet(); return o }
+        }
+        return null
+    }
+
+    fun send(type: Int, body: ByteArray = ByteArray(0)) {
+        if (!closed.get()) enqueue(Out(type, body, false))
+    }
+
+    /** For realtime media: dropped when its lane is congested so latency never builds up. */
     fun sendDroppable(type: Int, body: ByteArray, maxQueue: Int = 4): Boolean {
         if (closed.get()) return false
-        if (queue.size >= maxQueue) return false
-        queue.offer(Out(type, body, true))
+        if (queuedAt(Msg.priority(type)) >= maxQueue) return false
+        enqueue(Out(type, body, true))
         return true
     }
 
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         try { socket.close() } catch (_: Throwable) {}
-        queue.clear()
+        for (i in 0..2) { lanes[i].clear(); laneSize[i].set(0) }
+        ready.release(64)
         cb.onClosed(this, established)
     }
 
@@ -101,6 +124,7 @@ class PeerLink(val socket: Socket, val initiator: Boolean, private val cb: LinkC
         try {
             socket.tcpNoDelay = true
             socket.soTimeout = 120_000
+            try { socket.sendBufferSize = SOCKET_BUFFER; socket.receiveBufferSize = SOCKET_BUFFER } catch (_: Throwable) {}
             try { socket.trafficClass = 0x10 } catch (_: Throwable) {}
             inp = DataInputStream(BufferedInputStream(socket.getInputStream(), 128 * 1024))
             val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 128 * 1024))
@@ -163,14 +187,15 @@ class PeerLink(val socket: Socket, val initiator: Boolean, private val cb: LinkC
     private fun writerLoop(out: DataOutputStream) {
         try {
             while (!closed.get()) {
-                val o = queue.poll(4, TimeUnit.SECONDS)
-                if (o == null) {
+                if (!ready.tryAcquire(4, TimeUnit.SECONDS)) {
                     if (established) writeFrame(out, Msg.PING, PacketWriter().long(System.currentTimeMillis()).build())
                     continue
                 }
+                val o = nextOut() ?: continue
                 writeFrame(out, o.type, o.body)
-                // Flush early when nothing else is waiting so small messages never sit in the buffer.
-                if (queue.isEmpty()) out.flush()
+                // Flush early when nothing else is waiting so small messages never sit in the buffer,
+                // and always flush input / control right away.
+                if (queued == 0 || Msg.priority(o.type) == 0) out.flush()
             }
         } catch (t: Throwable) {
             if (!closed.get()) Diag.log("link", "write failed: ${t.message}")
@@ -282,5 +307,7 @@ class PeerLink(val socket: Socket, val initiator: Boolean, private val cb: LinkC
     companion object {
         const val MAGIC = 0x554E4931
         const val MAX_FRAME = 12 * 1024 * 1024
+        /** 1 MB socket buffers keep a burst of video frames from stalling on Wi-Fi. */
+        const val SOCKET_BUFFER = 1024 * 1024
     }
 }

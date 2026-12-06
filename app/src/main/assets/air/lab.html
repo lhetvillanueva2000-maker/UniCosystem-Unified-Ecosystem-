@@ -1380,6 +1380,8 @@
         step: 0,
 
         ensure() {
+          // headless (offscreen gestures) and a paused / closed Studio never make sound
+          if (window.UNI_HEADLESS || window.__uniMediaStopped) return false;
           if (!this.ctx) {
             const Ctx = window.AudioContext || window.webkitAudioContext;
             if (!Ctx) return false;
@@ -1462,7 +1464,28 @@
             clearInterval(this.timer);
             this.timer = null;
           }
+          // suspend the audio engine too, so nothing keeps ringing out
+          if (this.ctx && this.ctx.state === 'running') {
+            this.ctx.suspend().catch(() => {});
+          }
         },
+      };
+
+      // Called by the app when the Studio is left, paused or closed.
+      window.uniStopAllMedia = function () {
+        window.__uniMediaStopped = true;
+        try { synthAudio.stopLoop(); } catch (e) {}
+        try { if (synthAudio.ctx) synthAudio.ctx.suspend().catch(() => {}); } catch (e) {}
+        try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) {}
+        try {
+          document.querySelectorAll('audio, video').forEach(function (m) {
+            if (m !== el.hdWebcamVideo) { try { m.pause(); } catch (e) {} }
+          });
+        } catch (e) {}
+      };
+      window.uniResumeMedia = function () {
+        window.__uniMediaStopped = false;
+        try { if (state.musicPlaying) synthAudio.startLoop(); } catch (e) {}
       };
 
       // =========================================================================
@@ -2896,6 +2919,17 @@
       // =========================================================================
       // 14. 1080P HD CAMERA LIFECYCLE
       // =========================================================================
+      // Called by the app when the Studio is left: releases the camera right away.
+      window.uniStopCamera = function () {
+        try { stopHdWebcam(); } catch (e) {
+          try {
+            const s = el.hdWebcamVideo.srcObject;
+            if (s && s.getTracks) s.getTracks().forEach((t) => t.stop());
+            el.hdWebcamVideo.srcObject = null;
+          } catch (e2) {}
+        }
+      };
+
       function stopHdWebcam() {
         webcamSessionId++;
         state.webcamActive = false;

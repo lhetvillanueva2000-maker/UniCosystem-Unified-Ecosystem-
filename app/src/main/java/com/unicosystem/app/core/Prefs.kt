@@ -28,6 +28,7 @@ object Prefs {
         if (!sp.contains("deviceId")) {
             sp.edit().putString("deviceId", UUID.randomUUID().toString()).apply()
         }
+        Metrics.reload()
     }
 
     /** Listen for any changed key. Returns a function that removes the listener. */
@@ -79,6 +80,14 @@ object Prefs {
     var accent: Int
         get() = int("accent", 0)
         set(v) = set("accent", v)
+    /** "Interface size" in Settings: 0.88 compact, 1.0 default, 1.12 large, 1.25 extra large. */
+    var uiScale: Float
+        get() = float("uiScale", 1f)
+        set(v) { set("uiScale", v); Metrics.reload() }
+    /** The transfer ring animation when sending / receiving files. */
+    var transferRing: Boolean
+        get() = bool("fx_ring", true)
+        set(v) = set("fx_ring", v)
 
     fun moduleOn(key: String, def: Boolean): Boolean = bool("mod_$key", def)
     fun setModule(key: String, on: Boolean) = set("mod_$key", on)
@@ -94,5 +103,7 @@ object Prefs {
         const val ISLAND = "island"
         const val OPTIMIZER = "optimizer"
         const val BT_SPEAKER = "speaker"
+        const val REMOTE = "remote"
+        const val VOICE = "voice"
     }
 }

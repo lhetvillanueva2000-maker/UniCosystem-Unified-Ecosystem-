@@ -15,6 +15,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.unicosystem.app.core.Metrics
 import com.unicosystem.app.core.dp
 import com.unicosystem.app.core.dpi
 import com.unicosystem.app.core.sp
@@ -42,7 +43,7 @@ class GlassSwitch(ctx: Context) : View(ctx), Choreographer.FrameCallback {
         if (!animate || !Theme.animated) { pos = if (on) 1f else 0f; vel = 0f; invalidate() } else kick()
     }
 
-    override fun onMeasure(w: Int, h: Int) { setMeasuredDimension(54.dpi, 34.dpi) }
+    override fun onMeasure(w: Int, h: Int) { setMeasuredDimension(Metrics.SWITCH_W.dpi, Metrics.SWITCH_H.dpi) }
 
     private fun kick() {
         if (running) return
@@ -123,7 +124,7 @@ class GlassSlider(ctx: Context, val min: Float = 0f, val max: Float = 100f, priv
         return x.coerceIn(min, max)
     }
 
-    override fun onMeasure(w: Int, h: Int) { setMeasuredDimension(MeasureSpec.getSize(w), 40.dpi) }
+    override fun onMeasure(w: Int, h: Int) { setMeasuredDimension(MeasureSpec.getSize(w), Metrics.SLIDER_H.dpi) }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
@@ -176,7 +177,7 @@ class Segmented(ctx: Context, private val labels: List<String>) : View(ctx), Cho
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
     private val sel = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = 14f.sp; typeface = Theme.medium }
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = 13f.sp; typeface = Theme.medium }
 
     init { isClickable = true }
 
@@ -203,7 +204,7 @@ class Segmented(ctx: Context, private val labels: List<String>) : View(ctx), Cho
         else Choreographer.getInstance().postFrameCallback(this)
     }
 
-    override fun onMeasure(w: Int, h: Int) { setMeasuredDimension(MeasureSpec.getSize(w), 46.dpi) }
+    override fun onMeasure(w: Int, h: Int) { setMeasuredDimension(MeasureSpec.getSize(w), Metrics.SEGMENT_H.dpi) }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_UP) {
@@ -240,15 +241,15 @@ class Segmented(ctx: Context, private val labels: List<String>) : View(ctx), Cho
 
 /** Pressable glass button. */
 class GlassButton(ctx: Context, text: String, primary: Boolean = false, onClick: () -> Unit = {}) : GlassPanel(ctx) {
-    private val tv: TextView = ctx.label(text, 15.5f, Theme.WHITE, Theme.medium, Gravity.CENTER)
+    private val tv: TextView = ctx.label(text, 14.5f, Theme.WHITE, Theme.medium, Gravity.CENTER)
 
     init {
-        cornerDp = 26f
+        cornerDp = 22f
         pressable = true
         if (primary) { tint = Theme.accent; density = 1.4f }
         val lp = LayoutParams(MATCH, MATCH)
         addView(tv, lp)
-        tv.setPadding(22.dpi, 0, 22.dpi, 0)
+        tv.setPadding(18.dpi, 0, 18.dpi, 0)
         setOnClickListener { onClick() }
     }
 
@@ -257,26 +258,26 @@ class GlassButton(ctx: Context, text: String, primary: Boolean = false, onClick:
         set(v) { tv.text = v }
 
     override fun onMeasure(w: Int, h: Int) {
-        val hh = 52.dpi
+        val hh = Metrics.BUTTON_H.dpi
         super.onMeasure(w, MeasureSpec.makeMeasureSpec(hh, MeasureSpec.EXACTLY))
     }
 }
 
 /** Glass row with icon, title, subtitle and an optional trailing view (switch, chevron...). */
 class GlassRow(ctx: Context, icon: Icon?, title: String, subtitle: String? = null, trailing: View? = null) : GlassPanel(ctx) {
-    val titleView: TextView = ctx.label(title, 16.5f, Theme.TEXT, Theme.medium)
-    val subtitleView: TextView = ctx.label(subtitle ?: "", 13f, Theme.TEXT2)
-    val iconView: IconView? = icon?.let { IconView(ctx, it, Theme.TEXT, 22f) }
+    val titleView: TextView = ctx.label(title, 15f, Theme.TEXT, Theme.medium)
+    val subtitleView: TextView = ctx.label(subtitle ?: "", 12.5f, Theme.TEXT2)
+    val iconView: IconView? = icon?.let { IconView(ctx, it, Theme.TEXT, 19f) }
     private val trailingView: View? = trailing
 
     init {
-        cornerDp = 22f
+        cornerDp = 20f
         val row = ctx.hbox()
-        row.setPadding(18.dpi, 14.dpi, 16.dpi, 14.dpi)
+        row.setPadding(14.dpi, 12.dpi, 12.dpi, 12.dpi)
         if (iconView != null) {
             val holder = GlassPanel(ctx).apply { cornerDp = 14f; density = 0.9f; tint = Theme.accent }
-            holder.addView(iconView, LayoutParams(40.dpi, 40.dpi, Gravity.CENTER))
-            row.add(holder, w = 40.dpi, h = 40.dpi, right = 14)
+            holder.addView(iconView, LayoutParams(Metrics.ROW_ICON.dpi, Metrics.ROW_ICON.dpi, Gravity.CENTER))
+            row.add(holder, w = Metrics.ROW_ICON.dpi, h = Metrics.ROW_ICON.dpi, right = 12)
         }
         val col = ctx.vbox()
         col.add(titleView)

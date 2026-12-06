@@ -100,7 +100,9 @@ class GestureService : Service() {
         val w = web
         web = null
         if (w != null) {
+            try { w.evaluateJavascript("try{window.uniStopAllMedia&&window.uniStopAllMedia();window.uniStopCamera&&window.uniStopCamera();}catch(e){}", null) } catch (_: Throwable) {}
             try { wm?.removeView(w) } catch (_: Throwable) {}
+            try { w.loadUrl("about:blank") } catch (_: Throwable) {}
             w.destroy()
         }
         super.onDestroy()

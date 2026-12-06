@@ -17,7 +17,8 @@ import java.util.concurrent.Executors
  * Tiered privileged access.
  *
  *  Tier 1 (Shizuku running + permission granted): shell-identity helper process -> fast touch
- *          injection, silent permission grants, deep memory / cache / power commands.
+ *          injection, best-effort permission grants (pm grant), deep memory / cache / power commands.
+ *          Shizuku is NOT root: some things (overlay, accessibility, notification access) may still need the user.
  *  Tier 2 (anything else): callers must fall back to Accessibility / Notification-listener APIs.
  *
  * Nothing here ever throws to the caller: if Shizuku is missing, stopped or revoked the methods

@@ -50,7 +50,9 @@ object Hub : LinkCallbacks {
     val links = ConcurrentHashMap<String, PeerLink>()
     private val pending = CopyOnWriteArrayList<PeerLink>()
     private val connecting = ConcurrentHashMap.newKeySet<String>()
-    private val handlers = ConcurrentHashMap<Int, (PeerLink, ByteArray) -> Unit>()
+    /** Several features may listen to the same message type (e.g. host and viewer both handle screen
+     *  messages), so every type keeps a list of handlers and all of them are called. */
+    private val handlers = ConcurrentHashMap<Int, CopyOnWriteArrayList<(PeerLink, ByteArray) -> Unit>>()
     val listeners = CopyOnWriteArrayList<Listener>()
     @Volatile var pendingPair: PendingPair? = null
         private set
@@ -62,7 +64,11 @@ object Hub : LinkCallbacks {
     private var tick = 0
     private val firstSeen = ConcurrentHashMap<String, Long>()
 
-    fun on(type: Int, handler: (PeerLink, ByteArray) -> Unit) { handlers[type] = handler }
+    fun on(type: Int, handler: (PeerLink, ByteArray) -> Unit) {
+        handlers.getOrPut(type) { CopyOnWriteArrayList() }.add(handler)
+    }
+
+    fun off(type: Int, handler: (PeerLink, ByteArray) -> Unit) { handlers[type]?.remove(handler) }
 
     fun peers(): List<PeerLink> = links.values.filter { it.established }.sortedBy { it.peerName }
 
@@ -110,6 +116,7 @@ object Hub : LinkCallbacks {
             try {
                 val ss = ServerSocket()
                 ss.reuseAddress = true
+                try { ss.receiveBufferSize = PeerLink.SOCKET_BUFFER } catch (_: Throwable) {}
                 ss.bind(InetSocketAddress(PORT))
                 server = ss
                 while (running) {
@@ -130,6 +137,7 @@ object Hub : LinkCallbacks {
         Thread({
             try {
                 val s = Socket()
+                try { s.sendBufferSize = PeerLink.SOCKET_BUFFER; s.receiveBufferSize = PeerLink.SOCKET_BUFFER } catch (_: Throwable) {}
                 s.connect(InetSocketAddress(ip, port), 4000)
                 val l = PeerLink(s, true, this)
                 pending.add(l)
@@ -288,8 +296,10 @@ object Hub : LinkCallbacks {
             notifyPeers()
             return
         }
-        val h = handlers[type] ?: return
-        try { h(link, body) } catch (t: Throwable) { Diag.err("hub", "handler 0x${Integer.toHexString(type)}", t) }
+        val list = handlers[type] ?: return
+        for (h in list) {
+            try { h(link, body) } catch (t: Throwable) { Diag.err("hub", "handler 0x${Integer.toHexString(type)}", t) }
+        }
     }
 
     override fun onPairPrompt(link: PeerLink, code: String, incoming: Boolean) {

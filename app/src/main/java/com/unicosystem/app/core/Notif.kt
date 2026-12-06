@@ -11,6 +11,10 @@ object Notif {
     const val CH_TRANSFER = "uni_transfer"
     const val CH_ALERT = "uni_alert"
     const val CH_SCREEN = "uni_screen"
+    const val CH_MIRROR = "uni_mirror"
+    const val CH_TIMER = "uni_timer"
+    const val CH_FIND = "uni_find"
+    const val CH_VOICE = "uni_voice"
 
     const val ID_SERVICE = 1001
     const val ID_SCREEN = 1002
@@ -37,6 +41,26 @@ object Notif {
         nm.createNotificationChannel(
             NotificationChannel(CH_SCREEN, "Screen sharing", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) }
         )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_MIRROR, "From your other devices", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Notifications, calls and alerts mirrored from your other devices"
+            }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_TIMER, "Timers", NotificationManager.IMPORTANCE_HIGH).apply { setShowBadge(false) }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_FIND, "Find my device", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Shown while another device makes this one ring"
+                setSound(null, null)
+            }
+        )
+        ensureVoice(ctx)
+    }
+
+    fun ensureVoice(ctx: Context) {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(NotificationChannel(CH_VOICE, "Voice gestures", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
     }
 
     fun builder(ctx: Context, channel: String): Notification.Builder = Notification.Builder(ctx, channel)

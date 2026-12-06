@@ -144,7 +144,7 @@ object FileTransfer {
                     if (n < 0) break
                     md.update(buf, 0, n)
                     if (link.isClosed) throw IllegalStateException("link closed")
-                    while (link.queued > 40) Thread.sleep(4)
+                    while (link.queuedAt(2) > 40 && !link.isClosed) Thread.sleep(4)
                     link.send(Msg.FILE_CHUNK, PacketWriter().long(id).raw(buf, 0, n).build())
                     st.done += n
                     if (st.done % (CHUNK * 8) < CHUNK) fire(st)

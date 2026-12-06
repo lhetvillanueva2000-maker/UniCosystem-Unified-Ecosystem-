@@ -1,9 +1,11 @@
 package com.unicosystem.app.feature.island
 
-import android.graphics.Bitmap
 import android.app.PendingIntent
+import android.graphics.Bitmap
 
-enum class CardKind { CALL, ECO, MEDIA, CHARGING, NOTIF, BLUETOOTH, TEST }
+enum class CardKind { CALL, ECO, MEDIA, CHARGING, NOTIF, BLUETOOTH, TEST, TIMER, PROGRESS, SLIDER, SHORTCUTS }
+
+class Shortcut(val pkg: String, val label: String, val icon: Bitmap?)
 
 /** One thing the island can show. Higher [priority] wins the collapsed slot. */
 class IslandCard(
@@ -24,14 +26,28 @@ class IslandCard(
     var intent: PendingIntent? = null,
     var onTap: (() -> Unit)? = null,
     var ringing: Boolean = false,
-    var number: Int = 0
+    var number: Int = 0,
+    /** TIMER: wall-clock end. */
+    var endAt: Long = 0L,
+    /** SLIDER: "volume" or "brightness"; value 0..1. */
+    var slider: String = "",
+    var value: Float = 0f,
+    var shortcuts: List<Shortcut> = emptyList(),
+    /** Colour picked from the art / icon, used when the cover colour is "From content". 0 = none. */
+    var tint: Int = 0,
+    /** CALL relayed from another device: its peer id (answer / hang up go there). */
+    var remotePeer: String = ""
 )
 
 object CardPriority {
     const val CALL = 100
+    const val SLIDER = 95
+    const val SHORTCUTS = 94
     const val ECO = 80
+    const val TIMER = 70
     const val MEDIA = 60
     const val CHARGING = 50
+    const val PROGRESS = 45
     const val BLUETOOTH = 40
     const val NOTIF = 30
 }

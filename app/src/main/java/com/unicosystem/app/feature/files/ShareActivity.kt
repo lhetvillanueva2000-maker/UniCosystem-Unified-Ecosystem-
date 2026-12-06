@@ -23,6 +23,8 @@ import com.unicosystem.app.core.net.Msg
 import com.unicosystem.app.core.net.PacketWriter
 import com.unicosystem.app.core.net.PeerLink
 import com.unicosystem.app.core.toHex
+import com.unicosystem.app.feature.fx.RingFxView
+import com.unicosystem.app.feature.fx.TransferOverlay
 import com.unicosystem.app.feature.gestures.AirBridge
 import com.unicosystem.app.feature.gestures.AirWeb
 import com.unicosystem.app.ui.DeviceIcons
@@ -43,8 +45,10 @@ import com.unicosystem.app.ui.kit.hbox
 import com.unicosystem.app.ui.kit.label
 
 /**
- * Appears in Android's Share sheet. Pick a linked device; if "Air gesture sharing" is on, hold up an
- * open hand (ready) and close it (send) in front of the camera. Text is sent to the other clipboard.
+ * Appears in Android's Share sheet for any file (or several). Pick a linked device, then hold up an
+ * open hand (the ring under the camera starts circling) and close it, or push your fist toward the
+ * other device: sparkles fly, the ring glides to the middle and becomes the progress ring.
+ * Text is sent to the other device's clipboard.
  */
 class ShareActivity : OverlayActivity() {
     private var files: List<PickedFile> = emptyList()
@@ -64,20 +68,28 @@ class ShareActivity : OverlayActivity() {
     }
 
     private fun parse(i: Intent) {
-        val list = ArrayList<Uri>()
+        val list = LinkedHashSet<Uri>()
         @Suppress("DEPRECATION")
-        when (i.action) {
-            Intent.ACTION_SEND -> {
-                val u: Uri? = i.getParcelableExtra(Intent.EXTRA_STREAM)
-                if (u != null) list.add(u)
-                else text = i.getStringExtra(Intent.EXTRA_TEXT)
+        try {
+            when (i.action) {
+                Intent.ACTION_SEND -> (i.getParcelableExtra<android.os.Parcelable>(Intent.EXTRA_STREAM) as? Uri)?.let { list.add(it) }
+                Intent.ACTION_SEND_MULTIPLE -> i.getParcelableArrayListExtra<android.os.Parcelable>(Intent.EXTRA_STREAM)?.forEach { (it as? Uri)?.let { u -> list.add(u) } }
             }
-            Intent.ACTION_SEND_MULTIPLE -> {
-                val l: ArrayList<Uri>? = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
-                if (l != null) list.addAll(l)
+        } catch (_: Throwable) {}
+        // some apps only put the files in ClipData or in the data field
+        i.clipData?.let { cd -> for (k in 0 until cd.itemCount) cd.getItemAt(k).uri?.let { list.add(it) } }
+        i.data?.let { if (it.scheme == "content" || it.scheme == "file") list.add(it) }
+        files = list.mapNotNull { u -> try { FileTransfer.describe(this, u) } catch (_: Throwable) { null } }
+        if (files.isEmpty()) {
+            val t = i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+                ?: i.clipData?.let { cd -> if (cd.itemCount > 0) cd.getItemAt(0).coerceToText(this)?.toString() else null }
+            val subj = i.getStringExtra(Intent.EXTRA_SUBJECT)
+            text = when {
+                t.isNullOrBlank() -> null
+                !subj.isNullOrBlank() && !t.contains(subj) -> "$subj\n$t"
+                else -> t
             }
         }
-        files = list.map { FileTransfer.describe(this, it) }
     }
 
     private fun summary(): String {
@@ -121,23 +133,50 @@ class ShareActivity : OverlayActivity() {
             android.widget.Toast.makeText(this, "Text sent to ${p.peerName}", android.widget.Toast.LENGTH_SHORT).show()
             finish(); return
         }
-        val useGesture = Prefs.moduleOn(Prefs.Module.AIR, false) && Prefs.bool("files_air", true)
+        val hasCam = packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FRONT) || packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+        val useGesture = Prefs.bool("files_air", true) && hasCam
         if (useGesture) {
             if (Perms.camera(this)) showGesture(p) else requestPermissions(arrayOf(Manifest.permission.CAMERA), 52)
-        } else startSending(p)
+        } else startSending(p, false)
     }
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
         val p = target ?: return
-        if (code == 52) { if (res.isNotEmpty() && res[0] == PackageManager.PERMISSION_GRANTED) showGesture(p) else startSending(p) }
+        if (code == 52) { if (res.isNotEmpty() && res[0] == PackageManager.PERMISSION_GRANTED) showGesture(p) else startSending(p, false) }
     }
 
     // ---- step 2: open hand -> close hand -----------------------------------------------------
 
+    private var ring: RingFxView? = null
+
+    /** The ring lives in a full-screen layer above the panel. */
+    private fun ensureRing(): RingFxView? {
+        if (!Prefs.transferRing) return null
+        ring?.let { return it }
+        val r = RingFxView(this)
+        r.onBlur = { k -> blurBehind(k) }
+        root.addView(r, FrameLayout.LayoutParams(-1, -1))
+        ring = r
+        return r
+    }
+
+    private var lastBlur = -1
+    private fun blurBehind(k: Float) {
+        if (android.os.Build.VERSION.SDK_INT < 31) return
+        val px = (k * 36f.dp).toInt()
+        if (kotlin.math.abs(px - lastBlur) < 3 && px != 0) return
+        lastBlur = px
+        try {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            window.attributes = window.attributes.also { it.blurBehindRadius = px.coerceAtLeast(1) }
+        } catch (_: Throwable) {}
+    }
+
     private fun showGesture(p: PeerLink) {
         body.removeAllViews()
         body.add(heading("Hold up your hand"), bottom = 4)
-        body.add(caption("Open your hand to get ready, then close it to send to ${p.peerName}."), bottom = 14)
+        body.add(caption("Open your hand, then close it to send to ${p.peerName}. A fist bump toward the other device works too."), bottom = 14)
+        ensureRing()?.showTop()
 
         val hints = hbox()
         hints.add(hint(com.unicosystem.app.R.drawable.gesture_open, "Open · ready"), w = 0, weight = 1f, right = 8)
@@ -151,7 +190,14 @@ class ShareActivity : OverlayActivity() {
         }
         val wv = WebView(this)
         AirWeb.setup(this, wv, AirBridge(shareGestureCb = { s ->
-            Ui.post { if (s == "CLOSED" && !sending) startSending(p) }
+            Ui.post {
+                if (sending) return@post
+                when (s) {
+                    "OPEN" -> ring?.setHandOpen(true)
+                    "NONE" -> ring?.setHandOpen(false)
+                    "CLOSED", "PUSH" -> startSending(p, true)
+                }
+            }
         }))
         web = wv
         frame.addView(wv, FrameLayout.LayoutParams(-1, -1))
@@ -161,7 +207,7 @@ class ShareActivity : OverlayActivity() {
 
         val row = hbox()
         row.add(GlassButton(this, "Cancel") { finish() }, w = 0, weight = 1f, right = 10)
-        row.add(GlassButton(this, "Send now", primary = true) { startSending(p) }, w = 0, weight = 1f)
+        row.add(GlassButton(this, "Send now", primary = true) { startSending(p, false) }, w = 0, weight = 1f)
         body.add(row)
     }
 
@@ -183,38 +229,66 @@ class ShareActivity : OverlayActivity() {
 
     // ---- step 3: sending --------------------------------------------------------------------
 
-    private fun startSending(p: PeerLink) {
+    private fun startSending(p: PeerLink, fromGesture: Boolean) {
         if (sending) return
         sending = true
         web?.let { it.evaluateJavascript("uniStop()", null); (it.parent as? FrameLayout)?.removeView(it); it.destroy() }
         web = null
-        body.removeAllViews()
+        val r = ensureRing()
+        if (r != null) {
+            // the ring takes over: panel slides away, ring bursts (gesture) and glides to the middle
+            TransferOverlay.senderRingActive = true
+            dismissOnScrim = false
+            r.title = "Sending to ${p.peerName}"
+            r.subtitle = summary()
+            r.onFinished = { finish() }
+            panel.animate().translationY(panel.height + 80f.dp).alpha(0f).setDuration(320).start()
+            if (fromGesture) r.fire() else { r.showTop(); r.post { r.fire() } }
+            val hide = GlassButton(this, "Hide") { moveTaskToBack(true) }
+            val lp = FrameLayout.LayoutParams(140.dpi, -2, android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL)
+            lp.bottomMargin = 48.dpi
+            root.addView(hide, lp)
+            root.setOnTouchListener { _, _ -> true }
+        } else {
+            body.removeAllViews()
+        }
         val title = heading("Sending to ${p.peerName}")
         val sub = caption(summary())
         val bar = GlassProgress(this)
-        body.add(title, bottom = 4)
-        body.add(sub, bottom = 16)
-        body.add(bar, bottom = 10)
         val status = caption("Waiting for ${p.peerName}…")
-        body.add(status, bottom = 16)
-        body.add(GlassButton(this, "Hide") { finish() })
+        if (r == null) {
+            body.add(title, bottom = 4)
+            body.add(sub, bottom = 16)
+            body.add(bar, bottom = 10)
+            body.add(status, bottom = 16)
+            body.add(GlassButton(this, "Hide") { moveTaskToBack(true) })
+        }
 
         val l = object : FileTransfer.Listener {
             override fun onTransfer(t: TransferState) {
                 if (!t.outgoing || t.purpose != FileTransfer.PURPOSE_SAVE) return
-                if (t.peerName != p.peerName) return
+                if (t.peerName != p.peerName || t.id !in mine && mine.size >= files.size) return
                 mine[t.id] = t
                 val total = mine.values.sumOf { it.size.coerceAtLeast(1L) }
                 val done = mine.values.sumOf { it.done }
-                bar.progress = done.toFloat() / total
+                val frac = done.toFloat() / total
+                bar.progress = frac
+                r?.setProgress(frac)
                 val finished = mine.values.count { it.finished }
                 val failed = mine.values.any { it.failed }
                 status.text = if (failed) "Couldn't finish — is the other device awake?" else "${formatBytes(done)} of ${formatBytes(total)}"
-                if (mine.size >= files.size && finished == mine.size && !failed) {
+                if (r != null) r.subtitle = if (failed) "Couldn't finish" else "${formatBytes(done)} of ${formatBytes(total)}"
+                if (failed) {
+                    if (r != null) r.finish(false, "Couldn't finish — is ${p.peerName} awake?")
+                    else Ui.postDelayed(2500) { finish() }
+                    return
+                }
+                if (mine.size >= files.size && finished == mine.size) {
                     title.text = "Sent"
                     bar.progress = 1f
                     status.text = "Done"
-                    Ui.postDelayed(900) { finish() }
+                    if (r != null) r.finish(true, if (files.size == 1) "Sent to ${p.peerName}" else "${files.size} files sent")
+                    else Ui.postDelayed(900) { finish() }
                 }
             }
         }
@@ -224,6 +298,7 @@ class ShareActivity : OverlayActivity() {
     }
 
     override fun onDestroy() {
+        if (ring != null) TransferOverlay.senderRingActive = false
         listener?.let { FileTransfer.listeners.remove(it) }
         web?.let { it.destroy() }
         super.onDestroy()

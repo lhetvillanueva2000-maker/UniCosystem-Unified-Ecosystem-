@@ -1,65 +1,48 @@
-# UniCosystem
+# UniCosystem 2.0
 
-One ecosystem for all your Android devices: clipboard, screen sharing with touch control, file sharing,
-air gestures, always-on display, fingerprint target and a Dynamic Island, wrapped in a minimal
-Frosted / Liquid glass UI.
+One ecosystem for all your Android devices: clipboard, screen sharing with touch control, any-file
+sharing with a hand gesture, remote control of your other devices, a capsule island, voice-activated
+gestures and more, in a Frosted / Liquid glass UI that fits phones and tablets.
 
 * Package: `com.unicosystem.app` · Android 11+ (API 30) · built for Android 14 (target 34)
-* Language: Kotlin, plain Android Views (no Compose, no AndroidX UI libraries)
-* Only dependency: Shizuku API (optional runtime helper)
-* Everything is local: devices talk to each other over your Wi-Fi / hotspot with end-to-end encryption.
-  Nothing goes to a server. The gesture camera model is bundled, no internet needed.
+* Kotlin, plain Android Views. Only dependency: Shizuku API (optional helper, **not root**)
+* Everything is local: devices talk over your Wi-Fi / hotspot with end-to-end encryption
+  (ECDH P-256, AES-256-GCM, 6-digit code check). Nothing goes to a server.
 
-## Build the APK
+## Install (on the phone)
+1. Copy `UniCosystem-2.0.0.apk` to each phone / tablet and tap it.
+2. If Android asks, allow "Install unknown apps" for your file manager, then tap **Install**.
+3. If you had version 1 installed and it says "App not installed", uninstall v1 first
+   (each build machine signs debug APKs with its own key).
 
-### Option A: Android Studio (PC / Mac / Chromebook)
-1. Unzip this folder.
-2. Android Studio -> **Open** -> choose the `UniCosystem` folder (the one with `settings.gradle.kts`).
-3. Wait for "Gradle sync" to finish (first time downloads about 1 GB).
-4. **Build -> Build Bundle(s) / APK(s) -> Build APK(s)**.
-5. The file is `app/build/outputs/apk/debug/app-debug.apk`. Copy it to the phones and install it.
+## First run
+Open the app → **Setup**. Turn on Notifications, Display over other apps and Background first.
+Then Accessibility (touch control, voice gestures, island above the status bar) and Notification access.
+Shizuku is optional: faster touch control, Wi-Fi / Bluetooth toggles, deeper cleaning. It is not root,
+and Android still asks you for some permissions yourself.
 
-### Option B: an Android IDE app on the phone
-Open the folder as a Gradle project and run **assembleDebug**. The project uses
-Gradle 8.5, Android Gradle Plugin 8.2.2, Kotlin 1.9.24, JDK 17, compileSdk 34.
-Apps that cannot run AGP 8.x will not be able to build it.
+Install on **both** devices, open **Devices**, tap the other one, check the 6-digit code matches on both.
 
-### Option C: let GitHub build it for you (no Android Studio)
-Create a free GitHub account, make a new repository, upload the contents of this folder
-(keep the `.github` folder), open the **Actions** tab -> **Build APK** -> **Run workflow**.
-After a few minutes download `UniCosystem-apk` from the run page.
-
-## First run (2 minutes)
-Open the app -> it walks you to **Setup**. Turn on, in this order:
-1. Notifications, Display over other apps, Background (the first three are the essentials).
-2. Accessibility (remote touch and air-gesture actions) and Notification access (Dynamic Island).
-3. Optional but recommended: install **Shizuku**, start it, then tap Shizuku in Setup.
-   With Shizuku you get live multi-touch remote control, silent permission setup and deep memory cleaning.
-
-Install the app on **both** devices. Open **Devices**: they appear on the radar. Tap one, compare the
-6-digit code on both screens, tap *It matches* on both. They stay paired.
-
-## What is where
-| Tab / screen | What it has |
+## Tabs
+| Tab | What it has |
 |---|---|
-| Home | Status, **Connections** and **Modules** buttons, quick actions, live RAM/CPU/battery |
-| Devices | The radar, linked / nearby / paired lists, connect by IP, per-device actions |
-| Display | **Always-on** (6 clock faces, GIF/picture, profiles, 3 optimisation stages) and **Fingerprint** (6 looks, 5 animations, placement, stages) |
-| Island | Preview, size/position/motion, what it shows, gestures, app filter |
-| Menu | Air gestures (+ Experimental Lab), Modules, Optimizer, Settings (Frosted / Liquid glass), Setup, Diagnostics |
+| Home | Quick tiles: send clipboard, view a screen, send files, control / find a device, Gestures Studio |
+| Devices | Radar, linked / nearby / paired devices, connect by IP |
+| Control | Pick a linked device: find (ring + location), view screen, files, camera, screenshot, lock, wake, keyboard, touchpad, open link, apps, intercom, timer, report, media keys, quick toggles |
+| Tools | All 32 features with a label per device: **Supported / Limited / Experimental / Unavailable**, why, a fix button, and Allow / Ask me / Never for what other devices may do here |
+| Island | Capsule engine (or Classic), camera cover shape / outline / colours, timers, progress, sliders, shortcut apps, gestures |
+| Menu | Display & lock screen, voice gestures, air gestures, modules, optimizer, settings (incl. Interface size and custom / GIF icons), setup, diagnostics |
+
+## Building it yourself (optional)
+Android Studio → Open this folder → Build → Build APK(s). Or upload the folder to a GitHub repository
+and run **Actions → Build APK**. Gradle 8.5, AGP 8.2.2, Kotlin 1.9.24, JDK 17.
 
 ## Honest notes
-* **Not compiled by Gradle in the environment that produced it** (no Android SDK was reachable there).
-  The Kotlin was type-checked against the Android 34 framework and the resources/manifest were linked with
-  aapt2, and the encryption/pairing protocol was executed on a JVM with two simulated devices
-  (see `docs/VERIFICATION.md`). If Gradle reports an error, send me the first red lines.
-* The AOD is a software always-on screen (an activity that keeps the screen on at very low brightness).
-  Android does not let apps replace the system AOD.
-* The fingerprint target unlocks only when `isDeviceLocked` is false while the lock screen is still showing,
-  which is the "face recognised, waiting for swipe" state. Set your face unlock to *stay on the lock screen*.
-* Screen sharing runs at the resolution/fps you choose (up to 1440p and 120 fps) but the real rate depends on
-  the phone's screen refresh rate and hardware encoder; quality adapts automatically to the Wi-Fi.
-* iPhone is not supported (there is no iOS app). Files show up in the Android Share sheet next to Quick Share.
-* The "Gestures" folder from the spec was not in the zip, so the offscreen gesture set comes from AirGesture
-  Studio (fist, open palm, two-finger swipe / scroll, three-finger flick, index flick, pinch tap) and every
-  gesture can be re-assigned in Menu -> Air gestures.
+* Screen sharing adapts quality to your Wi-Fi; the frame rate you get depends on both phones' hardware,
+  so there is no fixed promise of 1080p at 60–120 fps. Settings → Compatibility mode helps older encoders.
+* Remote features only work between devices you paired. "Ask me" shows Allow / Deny on the device being
+  controlled; an allowed request stays allowed for 10 minutes.
+* Wi-Fi and Bluetooth can only be switched remotely with Shizuku running on that device (Android rule).
+* Voice gestures use the phone's speech recogniser (on-device when the phone has one) or your own recorded
+  samples. "Keep listening" uses only your samples, never sends audio anywhere, and pauses when the screen is off.
+* The AOD is a software always-on screen; Android does not let apps replace the system AOD.

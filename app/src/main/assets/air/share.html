@@ -80,6 +80,8 @@
 
   var armed = false, armedAt = 0, candidate = 'NONE', candCount = 0, shown = 'NONE', lastEmit = '';
   var lastSent = 0;
+  // hand size history, to see a fist bump / the hand moving toward the other device
+  var sizes = [];
 
   function setUi(st, text, hint) {
     document.body.className = st;
@@ -87,13 +89,36 @@
     if (hint) hintEl.textContent = hint;
   }
 
+  function handSize(lm, asp) {
+    var minX = 1, maxX = 0, minY = 1, maxY = 0;
+    for (var i = 0; i < lm.length; i++) { minX = Math.min(minX, lm[i].x); maxX = Math.max(maxX, lm[i].x); minY = Math.min(minY, lm[i].y); maxY = Math.max(maxY, lm[i].y); }
+    return Math.max((maxX - minX) * asp, maxY - minY);
+  }
+
+  function send(how) {
+    var now = Date.now();
+    if (now - lastSent < 1500) return;
+    lastSent = now; armed = false;
+    setUi('sent', 'Sending…', how === 'PUSH' ? 'Pushed toward the other device' : 'Closed hand detected');
+    emit(how);
+  }
+
   function onResults(res) {
     octx.clearRect(0, 0, ov.width, ov.height);
     var lm = res.multiHandLandmarks && res.multiHandLandmarks[0];
     var cls = 'NONE';
+    var now = Date.now();
     if (lm) {
       var asp = cam.videoWidth / Math.max(1, cam.videoHeight);
       cls = classify(lm, asp);
+      var sz = handSize(lm, asp);
+      sizes.push({ t: now, s: sz, c: cls });
+      while (sizes.length && now - sizes[0].t > 500) sizes.shift();
+      // push: the hand got at least 35% bigger in under half a second (moving toward the camera / other device)
+      if (sizes.length >= 3 && (cls === 'CLOSED' || armed)) {
+        var first = sizes[0].s;
+        if (first > 0.05 && sz / first > 1.35) { sizes = []; send('PUSH'); }
+      }
       octx.strokeStyle = cls === 'OPEN' ? '#6c8cff' : cls === 'CLOSED' ? '#4ade9a' : 'rgba(255,255,255,0.5)';
       octx.fillStyle = octx.strokeStyle;
       octx.lineWidth = 3;
@@ -102,27 +127,26 @@
       conns.forEach(function (c) { octx.moveTo(lm[c[0]].x * ov.width, lm[c[0]].y * ov.height); octx.lineTo(lm[c[1]].x * ov.width, lm[c[1]].y * ov.height); });
       octx.stroke();
       lm.forEach(function (p) { octx.beginPath(); octx.arc(p.x * ov.width, p.y * ov.height, 3.2, 0, 6.3); octx.fill(); });
-    }
+    } else sizes = [];
     // 2 consistent frames before a change is accepted (noise guard without adding noticeable lag)
     if (cls === candidate) candCount++; else { candidate = cls; candCount = 1; }
     if (candCount >= 2 && candidate !== shown) {
       shown = candidate;
-      var now = Date.now();
       if (shown === 'OPEN') {
         armed = true; armedAt = now;
-        setUi('open', 'Ready — close your hand to send', 'Hand open');
+        setUi('open', 'Ready — close your hand to send', 'Or push your hand toward the other device');
         emit('OPEN');
       } else if (shown === 'CLOSED') {
-        if (armed && now - armedAt < 8000 && now - lastSent > 1500) {
-          lastSent = now; armed = false;
-          setUi('sent', 'Sending…', 'Closed hand detected');
-          emit('CLOSED');
+        if (armed && now - armedAt < 8000) {
+          send('CLOSED');
         } else {
-          setUi('closed', 'Open your hand first', 'Then close it to send');
+          setUi('closed', 'Open your hand first', 'Or bump your fist toward the other device');
+          emit('NONE');
         }
       } else {
         setUi('', armed ? 'Ready — close your hand to send' : 'Show an open hand', 'Open your hand, then close it to send');
         if (armed && now - armedAt > 8000) { armed = false; setUi('', 'Show an open hand', 'Open your hand, then close it to send'); }
+        emit('NONE');
       }
     }
   }

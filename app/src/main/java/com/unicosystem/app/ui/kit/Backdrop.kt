@@ -64,7 +64,7 @@ class Backdrop(private val host: View) {
         if (key != lastKey || effect == null) {
             lastKey = key
             var e = RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
-            if (liquid) {
+            if (liquid && Build.VERSION.SDK_INT >= 33) {
                 val s = lensShader()
                 if (s != null) {
                     s.setFloatUniform("size", w.toFloat(), h.toFloat())

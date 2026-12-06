@@ -1,6 +1,8 @@
 package com.unicosystem.app
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
 import com.unicosystem.app.core.Diag
 import com.unicosystem.app.core.Notif
 import com.unicosystem.app.core.Prefs
@@ -14,10 +16,25 @@ class App : Application() {
         Pairing.init(this)
         Notif.init(this)
         Priv.init(this)
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(a: Activity) { started++ }
+            override fun onActivityStopped(a: Activity) { started = (started - 1).coerceAtLeast(0) }
+            override fun onActivityCreated(a: Activity, b: Bundle?) {}
+            override fun onActivityResumed(a: Activity) {}
+            override fun onActivityPaused(a: Activity) {}
+            override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
+            override fun onActivityDestroyed(a: Activity) {}
+        })
         Diag.log("app", "UniCosystem ${BuildInfo.VERSION} starting")
+    }
+
+    companion object {
+        @Volatile private var started = 0
+        /** True while one of our screens is visible (lets us open the transfer ring without overlay permission). */
+        val inForeground: Boolean get() = started > 0
     }
 }
 
 object BuildInfo {
-    const val VERSION = "1.0.0"
+    const val VERSION = "2.0.0"
 }

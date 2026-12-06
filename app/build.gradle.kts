@@ -11,8 +11,8 @@ android {
         applicationId = "com.unicosystem.app"
         minSdk = 30
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 20
+        versionName = "2.0.0"
     }
 
     buildTypes {
@@ -51,6 +51,7 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     // Shizuku: privileged (adb-level) access without root. Everything else is plain Android framework.
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")

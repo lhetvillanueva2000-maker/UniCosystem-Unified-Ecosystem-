@@ -3,6 +3,7 @@ package com.unicosystem.app.ui.pages
 import android.content.Context
 import android.view.View
 import com.unicosystem.app.core.Prefs
+import com.unicosystem.app.core.dpi
 import com.unicosystem.app.ui.kit.ChipRow
 import com.unicosystem.app.ui.kit.ColorDots
 import com.unicosystem.app.ui.kit.GlassButton
@@ -12,6 +13,13 @@ import com.unicosystem.app.ui.kit.Page
 import com.unicosystem.app.ui.kit.Scaffold
 import com.unicosystem.app.ui.kit.Segmented
 import com.unicosystem.app.ui.kit.add
+import com.unicosystem.app.ui.kit.CustomIcons
+import com.unicosystem.app.ui.kit.GlassRow
+import com.unicosystem.app.ui.kit.IconView
+import com.unicosystem.app.ui.kit.SheetLayer
+import com.unicosystem.app.ui.kit.Theme
+import com.unicosystem.app.ui.kit.hbox
+import com.unicosystem.app.ui.kit.vbox
 
 /** Look & feel, device name, clipboard and screen-sharing quality. */
 class SettingsPage(ctx: Context) : Page(ctx) {
@@ -20,6 +28,14 @@ class SettingsPage(ctx: Context) : Page(ctx) {
 
     init {
         val c = scaffold.content
+
+        c.add(sectionLabel("Interface size"), bottom = 10)
+        val scales = listOf(0.88f, 1.0f, 1.12f, 1.25f)
+        val cur = scales.indexOfFirst { kotlin.math.abs(it - Prefs.uiScale) < 0.02f }.let { if (it < 0) 1 else it }
+        c.add(ChipRow(ctx, listOf("Compact", "Default", "Large", "Extra large"), cur) {
+            if (kotlin.math.abs(scales[it] - Prefs.uiScale) > 0.01f) { Prefs.uiScale = scales[it]; host.restart() }
+        }, bottom = 8)
+        c.add(caption("Makes buttons, text and the dock smaller or bigger. Compact fits more on small phones."), bottom = 16)
 
         c.add(sectionLabel("Glass style"), bottom = 10)
         val seg = Segmented(ctx, listOf("Frosted glass", "Liquid glass"))
@@ -31,6 +47,10 @@ class SettingsPage(ctx: Context) : Page(ctx) {
         c.add(ctx.switchRow(null, "Animated background", "Turn off to save a little battery", Prefs.auroraOn) { Prefs.auroraOn = it }, bottom = 14)
         c.add(sectionLabel("Accent colour"), bottom = 4)
         c.add(ColorDots(ctx, false, Prefs.accent) { Prefs.accent = it }, bottom = 14)
+        val ic = GlassRow(ctx, Icon.SPARK, "Custom icons", "Use your own pictures or GIFs for the dock and Home", IconView(ctx, Icon.CHEVRON, Theme.TEXT3, 18f))
+        ic.pressable = true
+        ic.setOnClickListener { iconSheet() }
+        c.add(ic, bottom = 18)
 
         c.add(sectionLabel("This device"), bottom = 10)
         val f = GlassField(ctx, "Device name", Prefs.deviceName)
@@ -51,9 +71,42 @@ class SettingsPage(ctx: Context) : Page(ctx) {
         c.add(ChipRow(ctx, resOpts.map { "${it}p" }, resOpts.indexOf(Prefs.int("scr_short", 1080)).coerceAtLeast(1)) { Prefs.set("scr_short", resOpts[it]) }, bottom = 10)
         c.add(ctx.sliderRow("Bitrate", 4f, 40f, Prefs.int("scr_mbps", 16).toFloat(), 1f, { "${it.toInt()} Mbit/s" }) { Prefs.set("scr_mbps", it.toInt()) }, bottom = 10)
         c.add(ctx.switchRow(Icon.SCREEN, "Let viewers touch my screen", "Applies to the next share", Prefs.bool("scr_allow_control", true)) { Prefs.set("scr_allow_control", it) }, bottom = 10)
-        c.add(caption("The device that is being viewed still adapts quality to the Wi-Fi on its own. 90 / 120 fps only helps if the phone's screen runs at that rate."), bottom = 18)
+        c.add(ctx.switchRow(Icon.CHIP, "Compatibility mode", "Simpler video settings for older or picky devices. Turn on if a screen stays black", Prefs.bool("scr_compat", false)) { Prefs.set("scr_compat", it) }, bottom = 10)
+        c.add(caption("These are upper limits. The shared device lowers resolution, frame rate and bitrate by itself when the Wi-Fi or the viewer can't keep up, and raises them again when it can. High frame rates only help if both screens and the Wi-Fi manage them."), bottom = 18)
 
         c.add(sectionLabel("Files"), bottom = 10)
-        c.add(ctx.switchRow(Icon.HAND, "Hand gesture when sharing", "Open hand = ready, closed hand = send (needs the Air gestures module)", Prefs.bool("files_air", true)) { Prefs.set("files_air", it) }, bottom = 10)
+        c.add(ctx.switchRow(Icon.HAND, "Hand gesture when sharing", "Tap Share, then open your hand and close it (or bump your fist toward the other device) to send", Prefs.bool("files_air", true)) { Prefs.set("files_air", it) }, bottom = 10)
+        c.add(ctx.switchRow(Icon.SPARK, "Transfer ring", "The glowing ring and sparkles while files move, on both devices", Prefs.transferRing) { Prefs.transferRing = it }, bottom = 10)
     }
+
+    private fun iconSheet() {
+        val s = SheetLayer.body(ctx)
+        s.add(heading("Custom icons"), bottom = 4)
+        s.add(caption("Pick a picture or an animated GIF for each icon. GIFs play in the dock."), bottom = 14)
+        val list = ctx.vbox()
+        fun fill() {
+            list.removeAllViews()
+            for (i in CustomIcons.replaceable) {
+                val has = CustomIcons.has(ctx, i)
+                val row = ctx.hbox()
+                row.add(IconView(ctx, i, Theme.TEXT, 22f, animated = true), w = 40.dpi, h = 40.dpi, right = 10)
+                row.add(label(i.name.lowercase().replaceFirstChar { it.uppercase() }, 14.5f, Theme.TEXT), w = 0, weight = 1f)
+                row.add(GlassButton(ctx, if (has) "Change" else "Choose") {
+                    host.pickDocument("image/*") { uris ->
+                        val u = uris.firstOrNull() ?: return@pickDocument
+                        if (CustomIcons.set(ctx, i, u)) { fill(); host.toast("Icon updated") } else host.toast("Couldn't use that file (max 8 MB)")
+                    }
+                }, right = if (has) 6 else 0)
+                if (has) row.add(GlassButton(ctx, "Reset") { CustomIcons.clear(ctx, i); fill() })
+                list.add(row, bottom = 8)
+            }
+        }
+        fill()
+        val sv = android.widget.ScrollView(ctx)
+        sv.addView(list)
+        s.add(sv, h = (ctx.resources.displayMetrics.heightPixels * 0.5f).toInt())
+        s.add(GlassButton(ctx, "Reset all") { CustomIcons.clearAll(ctx); fill() }, top = 10)
+        host.sheets.show(s)
+    }
+
 }

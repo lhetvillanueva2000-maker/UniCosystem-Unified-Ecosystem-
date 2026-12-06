@@ -14,28 +14,36 @@ import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.PowerManager
 import android.view.Surface
 import android.view.WindowManager
 import com.unicosystem.app.core.Diag
 import com.unicosystem.app.core.Notif
+import com.unicosystem.app.core.Prefs
 import com.unicosystem.app.core.net.Hub
 import com.unicosystem.app.core.net.Msg
+import com.unicosystem.app.core.net.PacketReader
 import com.unicosystem.app.core.net.PacketWriter
 import com.unicosystem.app.core.net.PeerLink
-import com.unicosystem.app.core.shizuku.Priv
 import java.nio.ByteBuffer
 
 /**
  * Host side of screen sharing: MediaProjection -> VirtualDisplay -> hardware H.264 encoder -> link.
  *
- * Latency choices: low-latency / realtime-priority encoder flags, no B-frames, 1 s GOP with
- * on-demand keyframes, a tiny send queue (late frames are dropped, then a keyframe is requested)
- * and a bitrate controller that backs off when the Wi-Fi gets congested.
+ * v2 changes
+ *  - Adaptive ladder: the viewer reports what arrived every second (SCREEN_FEEDBACK). Two laggy
+ *    seconds in a row move one rung down (less bitrate, then fewer fps, then a smaller picture);
+ *    eight calm seconds move one rung back up.
+ *  - Viewer limits: when the viewer's decoder can't handle our size (tall phone screens on some
+ *    tablets) it sends SCREEN_LIMIT(w, h) and we re-encode at that size.
+ *  - Compatibility mode (Settings): plain baseline-profile, VBR encoder config.
+ *  - Wi-Fi and CPU locks while sharing; the session ends as soon as the link drops.
  */
 class ScreenCaptureService : Service() {
     companion object {
@@ -56,31 +64,67 @@ class ScreenCaptureService : Service() {
         fun stop(ctx: Context) {
             ctx.startService(Intent(ctx, ScreenCaptureService::class.java).setAction(ACTION_STOP))
         }
+
+        /** One rung of the quality ladder. */
+        private class Rung(val bitrate: Float, val fpsCap: Int, val scale: Float)
+
+        private val LADDER = arrayOf(
+            Rung(1.00f, 999, 1.00f),
+            Rung(0.75f, 999, 1.00f),
+            Rung(0.55f, 45, 1.00f),
+            Rung(0.45f, 30, 0.85f),
+            Rung(0.35f, 30, 0.72f),
+            Rung(0.25f, 24, 0.60f)
+        )
+
+        private fun align(v: Int): Int = (v / 16 * 16).coerceAtLeast(16)
     }
 
     private var projection: MediaProjection? = null
     private var vd: VirtualDisplay? = null
-    private var codec: MediaCodec? = null
+    @Volatile private var codec: MediaCodec? = null
     private var inputSurface: Surface? = null
     private var drain: Thread? = null
     @Volatile private var running = false
+    @Volatile private var drainGen = 0
     private var link: PeerLink? = null
     private lateinit var thread: HandlerThread
     private lateinit var handler: Handler
 
+    // what the viewer asked for
+    private var baseShort = 1080
+    private var baseFps = 60
+    private var baseBps = 16_000_000
+    private var compat = false
+
+    // ladder state
+    private var level = 0
+    private var lagStreak = 0
+    private var calmSeconds = 0
+    private var limitW = 0
+    private var limitH = 0
+    private var lastReconfig = 0L
+
+    // current encoder setup
     private var width = 0
     private var height = 0
     private var dpi = 320
     private var fps = 60
-    private var targetBps = 16_000_000
     private var curBps = 16_000_000
-    private var shortSide = 1080
     private var lastKeyReq = 0L
-    private var needKey = false
-    private var drops = 0
-    private var cleanSeconds = 0
+    @Volatile private var needKey = false
+    @Volatile private var drops = 0
+    @Volatile private var sentFrames = 0
     private var lastRotation = -1
     @Volatile private var cfgBytes: ByteArray? = null
+
+    // viewer feedback of the last second
+    @Volatile private var fbDropped = 0
+    @Volatile private var fbBacklog = 0
+    @Volatile private var fbAt = 0L
+
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
     private val dm by lazy { getSystemService(Context.DISPLAY_SERVICE) as DisplayManager }
     private val displayListener = object : DisplayManager.DisplayListener {
@@ -89,7 +133,17 @@ class ScreenCaptureService : Service() {
         override fun onDisplayChanged(displayId: Int) {
             if (displayId != 0 || !running) return
             val rot = dm.getDisplay(0)?.rotation ?: return
-            if (rot != lastRotation) { lastRotation = rot; handler.postDelayed({ reconfigure() }, 150) }
+            if (rot != lastRotation) { lastRotation = rot; handler.postDelayed({ reconfigure("rotation") }, 150) }
+        }
+    }
+
+    private val hubListener = object : Hub.Listener {
+        override fun onPeersChanged() {
+            val l = link ?: return
+            if (running && (l.isClosed || Hub.link(l.peerId) == null)) {
+                Diag.log("screen", "viewer link dropped, ending share")
+                handler.post { endSession(false) }
+            }
         }
     }
 
@@ -97,6 +151,7 @@ class ScreenCaptureService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         thread = HandlerThread("uni-screen").also { it.start() }
         handler = Handler(thread.looper)
     }
@@ -104,7 +159,7 @@ class ScreenCaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> startSession(intent)
-            ACTION_STOP -> endSession(true)
+            ACTION_STOP -> handler.post { endSession(true) }
             else -> if (!running) stopSelf()
         }
         return START_NOT_STICKY
@@ -131,17 +186,17 @@ class ScreenCaptureService : Service() {
         link = l
         try {
             val n = notification(l.peerName)
-            if (Build.VERSION.SDK_INT >= 29) startForeground(Notif.ID_SCREEN, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-            else startForeground(Notif.ID_SCREEN, n)
+            startForeground(Notif.ID_SCREEN, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         } catch (t: Throwable) {
             Diag.err("screen", "startForeground", t)
             l.send(Msg.SCREEN_DENY)
             stopSelf(); return
         }
-        fps = i.getIntExtra(EXTRA_FPS, 60)
-        shortSide = i.getIntExtra(EXTRA_SHORT, 1080)
-        targetBps = i.getIntExtra(EXTRA_MBPS, 16) * 1_000_000
-        curBps = targetBps
+        baseFps = i.getIntExtra(EXTRA_FPS, 60)
+        baseShort = i.getIntExtra(EXTRA_SHORT, 1080)
+        baseBps = i.getIntExtra(EXTRA_MBPS, 16) * 1_000_000
+        compat = Prefs.bool("scr_compat", false)
+        level = 0; lagStreak = 0; calmSeconds = 0; limitW = 0; limitH = 0
         val code = i.getIntExtra(EXTRA_CODE, 0)
         @Suppress("DEPRECATION")
         val data: Intent? = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(EXTRA_DATA, Intent::class.java) else i.getParcelableExtra(EXTRA_DATA)
@@ -156,7 +211,7 @@ class ScreenCaptureService : Service() {
                     override fun onStop() { handler.post { endSession(true) } }
                 }, handler)
 
-                measure()
+                applyRung()
                 val surface = buildCodec()
                 val display = mp.createVirtualDisplay(
                     "UniScreen", width, height, dpi,
@@ -166,11 +221,13 @@ class ScreenCaptureService : Service() {
                 lastRotation = dm.getDisplay(0)?.rotation ?: 0
                 dm.registerDisplayListener(displayListener, handler)
                 running = true
+                acquireLocks()
+                Hub.listeners.add(hubListener)
                 ScreenState.hostingPeer = l.peerId
                 sendCfg()
                 startDrain()
                 scheduleController()
-                Diag.log("screen", "hosting ${width}x$height @${fps}fps ${curBps / 1_000_000}Mbps for ${l.peerName}")
+                Diag.log("screen", "hosting ${width}x$height @${fps}fps ${curBps / 1_000_000}Mbps for ${l.peerName}" + if (compat) " (compat)" else "")
             } catch (t: Throwable) {
                 Diag.err("screen", "start failed", t)
                 l.send(Msg.SCREEN_DENY)
@@ -179,22 +236,51 @@ class ScreenCaptureService : Service() {
         }
     }
 
+    private fun acquireLocks() {
+        try {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            @Suppress("DEPRECATION")
+            val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            wifiLock = wm.createWifiLock(mode, "uni:screen").also { it.setReferenceCounted(false); it.acquire() }
+        } catch (t: Throwable) { Diag.err("screen", "wifi lock", t) }
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "uni:screen").also { it.setReferenceCounted(false); it.acquire(6 * 60 * 60 * 1000L) }
+        } catch (t: Throwable) { Diag.err("screen", "wake lock", t) }
+    }
+
+    private fun releaseLocks() {
+        try { wifiLock?.release() } catch (_: Throwable) {}
+        try { wakeLock?.release() } catch (_: Throwable) {}
+        wifiLock = null; wakeLock = null
+    }
+
     // ---- sizing / codec ---------------------------------------------------------------------
 
-    private fun measure() {
+    /** Works out width / height / fps / bitrate for the current rung, viewer limit and rotation. */
+    private fun applyRung() {
+        val rung = LADDER[level.coerceIn(0, LADDER.size - 1)]
         val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val b = wm.maximumWindowMetrics.bounds
-        var w = b.width()
-        var h = b.height()
+        var w = b.width().toFloat()
+        var h = b.height().toFloat()
         dpi = resources.displayMetrics.densityDpi
+        val wantShort = baseShort * rung.scale
         val sh = minOf(w, h)
-        if (sh > shortSide) {
-            val s = shortSide.toFloat() / sh
-            w = (w * s).toInt()
-            h = (h * s).toInt()
+        if (sh > wantShort) { val s = wantShort / sh; w *= s; h *= s }
+        if (limitW > 0 && limitH > 0) {
+            // The limit is "the biggest picture the viewer can decode"; match it to our orientation.
+            val maxLong = maxOf(limitW, limitH).toFloat()
+            val maxShort = minOf(limitW, limitH).toFloat()
+            val long = maxOf(w, h)
+            val short = minOf(w, h)
+            val s = minOf(1f, maxLong / long, maxShort / short)
+            w *= s; h *= s
         }
-        width = w and 1.inv()
-        height = h and 1.inv()
+        width = align(w.toInt())
+        height = align(h.toInt())
+        fps = minOf(baseFps, rung.fpsCap)
+        curBps = (baseBps * rung.bitrate).toInt().coerceAtLeast(1_500_000)
     }
 
     private fun format(w: Int, h: Int, f: Int, bps: Int, extras: Boolean): MediaFormat {
@@ -202,7 +288,12 @@ class ScreenCaptureService : Service() {
         fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
         fmt.setInteger(MediaFormat.KEY_BIT_RATE, bps)
         fmt.setInteger(MediaFormat.KEY_FRAME_RATE, f)
-        fmt.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+        fmt.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+        if (compat) {
+            fmt.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+            if (extras) fmt.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
+            return fmt
+        }
         fmt.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
         if (extras) {
             fmt.setInteger(MediaFormat.KEY_PRIORITY, 0)
@@ -210,6 +301,7 @@ class ScreenCaptureService : Service() {
             fmt.setInteger("low-latency", 1)
             fmt.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
             fmt.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
+            fmt.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, f.toFloat())
             fmt.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 1_000_000L / f * 3)
         }
         return fmt
@@ -229,13 +321,18 @@ class ScreenCaptureService : Service() {
                 for (extras in booleanArrayOf(true, false)) {
                     try {
                         val c = MediaCodec.createByCodecName(name)
-                        c.configure(format(w, h, f, curBps, extras), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                        val s = c.createInputSurface()
-                        c.start()
-                        codec = c
-                        inputSurface = s
-                        width = w; height = h; fps = f
-                        return s
+                        try {
+                            c.configure(format(w, h, f, curBps, extras), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                            val s = c.createInputSurface()
+                            c.start()
+                            codec = c
+                            inputSurface = s
+                            width = w; height = h; fps = f
+                            return s
+                        } catch (t: Throwable) {
+                            try { c.release() } catch (_: Throwable) {}
+                            throw t
+                        }
                     } catch (t: Throwable) {
                         lastError = t
                     }
@@ -243,7 +340,7 @@ class ScreenCaptureService : Service() {
             }
             // step down: first frame rate, then resolution
             if (f > 30) f = if (f > 60) 60 else 30
-            else { w = (w * 3 / 4) and 1.inv(); h = (h * 3 / 4) and 1.inv() }
+            else { w = align(w * 3 / 4); h = align(h * 3 / 4) }
         }
         throw IllegalStateException("no H.264 encoder accepted the format", lastError)
     }
@@ -255,21 +352,26 @@ class ScreenCaptureService : Service() {
         )
     }
 
-    private fun reconfigure() {
+    /** Rebuilds the encoder for a new size / frame rate (rotation, ladder step, viewer limit). */
+    private fun reconfigure(why: String) {
         if (!running) return
         try {
             val old = codec
+            val oldSurface = inputSurface
             stopDrain()
-            measure()
+            applyRung()
             val s = buildCodec()
             vd?.resize(width, height, dpi)
             vd?.surface = s
             try { old?.stop() } catch (_: Throwable) {}
             try { old?.release() } catch (_: Throwable) {}
+            try { oldSurface?.release() } catch (_: Throwable) {}
             cfgBytes = null
+            needKey = false
+            lastReconfig = System.currentTimeMillis()
             sendCfg()
             startDrain()
-            Diag.log("screen", "reconfigured ${width}x$height")
+            Diag.log("screen", "reconfigured ($why) ${width}x$height @${fps}fps ${curBps / 1_000_000}Mbps level $level")
         } catch (t: Throwable) {
             Diag.err("screen", "reconfigure", t)
             endSession(true)
@@ -279,9 +381,9 @@ class ScreenCaptureService : Service() {
     // ---- drain / send -----------------------------------------------------------------------
 
     private fun startDrain() {
-        running = true
         val c = codec ?: return
-        val t = Thread({ drainLoop(c) }, "uni-encode-drain")
+        val gen = ++drainGen
+        val t = Thread({ drainLoop(c, gen) }, "uni-encode-drain")
         t.priority = Thread.MAX_PRIORITY
         drain = t
         t.start()
@@ -289,16 +391,15 @@ class ScreenCaptureService : Service() {
 
     private fun stopDrain() {
         val d = drain
-        running = false
+        drainGen++
         try { d?.join(400) } catch (_: Throwable) {}
         drain = null
-        running = true
     }
 
-    private fun drainLoop(c: MediaCodec) {
+    private fun drainLoop(c: MediaCodec, gen: Int) {
         val info = MediaCodec.BufferInfo()
         try {
-            while (running && c === codec) {
+            while (running && gen == drainGen) {
                 val idx = c.dequeueOutputBuffer(info, 8_000)
                 if (idx < 0) continue
                 val buf: ByteBuffer? = c.getOutputBuffer(idx)
@@ -313,7 +414,7 @@ class ScreenCaptureService : Service() {
                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
             }
         } catch (t: Throwable) {
-            if (running && c === codec) Diag.err("screen", "drain", t)
+            if (running && gen == drainGen) Diag.err("screen", "drain", t)
         }
     }
 
@@ -340,10 +441,12 @@ class ScreenCaptureService : Service() {
                 }
                 l.send(Msg.SCREEN_FRAME, out)
                 needKey = false
+                sentFrames++
             }
             else -> {
                 if (needKey) { drops++; return }          // waiting for a clean keyframe
                 if (!l.sendDroppable(Msg.SCREEN_FRAME, out, 3)) { drops++; needKey = true; requestKey() }
+                else sentFrames++
             }
         }
     }
@@ -357,7 +460,35 @@ class ScreenCaptureService : Service() {
         } catch (_: Throwable) {}
     }
 
-    // ---- adaptive bitrate -------------------------------------------------------------------
+    // ---- viewer messages --------------------------------------------------------------------
+
+    /** The viewer re-opened its window: send the setup again and start from a keyframe. */
+    fun resync() {
+        handler.post { if (running) { sendCfg(); lastKeyReq = 0; requestKey() } }
+    }
+
+    /** SCREEN_FEEDBACK: int received, int dropped, int backlog, int rendered, int decodeMs. */
+    fun onFeedback(body: ByteArray) {
+        try {
+            val r = PacketReader(body)
+            r.int()
+            fbDropped += r.int()
+            fbBacklog = r.int()
+            fbAt = System.currentTimeMillis()
+        } catch (_: Throwable) {}
+    }
+
+    /** SCREEN_LIMIT: the viewer's decoder can't take our size; re-encode at most w x h. */
+    fun onViewerLimit(w: Int, h: Int) {
+        if (w < 64 || h < 64) return
+        handler.post {
+            limitW = w; limitH = h
+            Diag.log("screen", "viewer can decode up to ${w}x$h, re-encoding")
+            reconfigure("viewer limit")
+        }
+    }
+
+    // ---- adaptive ladder --------------------------------------------------------------------
 
     private fun scheduleController() {
         handler.postDelayed(object : Runnable {
@@ -365,18 +496,39 @@ class ScreenCaptureService : Service() {
                 if (!running) return
                 val d = drops
                 drops = 0
-                var next = curBps
-                if (d > 2) { next = (curBps * 0.8).toInt().coerceAtLeast(3_000_000); cleanSeconds = 0 }
-                else if (d == 0) { cleanSeconds++; if (cleanSeconds >= 5 && curBps < targetBps) { next = (curBps * 1.1).toInt().coerceAtMost(targetBps); cleanSeconds = 0 } }
-                if (next != curBps) {
-                    curBps = next
-                    try {
-                        codec?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, curBps) })
-                    } catch (_: Throwable) {}
+                val vDropped = fbDropped
+                fbDropped = 0
+                val backlog = fbBacklog
+                val queued = link?.queuedAt(1) ?: 0
+                val feedbackFresh = System.currentTimeMillis() - fbAt < 3000
+                val lag = d > 2 || queued >= 3 || (feedbackFresh && (vDropped > 1 || backlog >= 4))
+                if (lag) { lagStreak++; calmSeconds = 0 } else { lagStreak = 0; calmSeconds++ }
+
+                val since = System.currentTimeMillis() - lastReconfig
+                if (lagStreak >= 2 && level < LADDER.size - 1) {
+                    lagStreak = 0
+                    stepTo(level + 1, since)
+                } else if (calmSeconds >= 8 && level > 0) {
+                    calmSeconds = 0
+                    stepTo(level - 1, since)
                 }
                 handler.postDelayed(this, 1000)
             }
         }, 1000)
+    }
+
+    private fun stepTo(next: Int, sinceReconfigMs: Long) {
+        val oldRung = LADDER[level]
+        val newRung = LADDER[next]
+        val needsRebuild = oldRung.scale != newRung.scale || minOf(baseFps, oldRung.fpsCap) != minOf(baseFps, newRung.fpsCap)
+        if (needsRebuild && sinceReconfigMs < 3000) return
+        level = next
+        if (needsRebuild) { reconfigure("ladder") ; return }
+        curBps = (baseBps * newRung.bitrate).toInt().coerceAtLeast(1_500_000)
+        try {
+            codec?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, curBps) })
+        } catch (_: Throwable) {}
+        Diag.log("screen", "ladder level $level -> ${curBps / 1_000_000} Mbps")
     }
 
     // ---- teardown ---------------------------------------------------------------------------
@@ -384,6 +536,8 @@ class ScreenCaptureService : Service() {
     private fun endSession(notifyPeer: Boolean) {
         val wasRunning = running
         running = false
+        drainGen++
+        Hub.listeners.remove(hubListener)
         try { dm.unregisterDisplayListener(displayListener) } catch (_: Throwable) {}
         try { drain?.join(300) } catch (_: Throwable) {}
         drain = null
@@ -397,20 +551,20 @@ class ScreenCaptureService : Service() {
         inputSurface = null
         try { projection?.stop() } catch (_: Throwable) {}
         projection = null
+        releaseLocks()
         ScreenState.hostingPeer = null
         link = null
         handler.removeCallbacksAndMessages(null)
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Throwable) {}
         stopSelf()
-        Diag.log("screen", "session ended")
+        if (wasRunning) Diag.log("screen", "session ended")
     }
 
     override fun onDestroy() {
         if (instance === this) instance = null
         if (running || projection != null) endSession(true)
+        releaseLocks()
         thread.quitSafely()
         super.onDestroy()
     }
-
-    init { instance = this }
 }

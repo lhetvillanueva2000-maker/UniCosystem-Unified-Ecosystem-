@@ -1,5 +1,6 @@
 package com.unicosystem.app.ui
 
+import android.net.Uri
 import com.unicosystem.app.core.net.PeerLink
 import com.unicosystem.app.ui.kit.Page
 import com.unicosystem.app.ui.kit.SheetLayer
@@ -11,6 +12,10 @@ interface AppHost {
     fun pop()
     fun pickFiles(link: PeerLink)
     fun pickGif()
+    /** Opens the system file picker for [mime] and hands back what the user chose (empty if nothing). */
+    fun pickDocument(mime: String, multiple: Boolean = false, onResult: (List<Uri>) -> Unit)
     fun toast(msg: String)
     fun selectTab(index: Int)
+    /** Rebuilds the whole UI (after the interface size changes). */
+    fun restart()
 }

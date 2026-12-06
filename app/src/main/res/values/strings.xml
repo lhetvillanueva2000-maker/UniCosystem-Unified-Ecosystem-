@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">UniCosystem</string>
-    <string name="a11y_description">Lets UniCosystem perform taps, swipes and system actions (Back, Home, Recents) for remote control of this device from your other devices and for air gestures. It never reads what is on your screen.</string>
+    <string name="a11y_description">Lets UniCosystem perform taps, swipes and system actions (Back, Home, Recents, Lock) for remote control from your own paired devices, air and voice gestures, typing from another device into the text box that has focus, scrolling to the top from the island, and screenshots that you ask for from your other device. It does not collect or upload what is on your screen.</string>
     <string name="listener_description">Lets the Dynamic Island show your notifications and media controls.</string>
     <string name="tile_label">UniCosystem</string>
     <string name="share_label">UniCosystem</string>

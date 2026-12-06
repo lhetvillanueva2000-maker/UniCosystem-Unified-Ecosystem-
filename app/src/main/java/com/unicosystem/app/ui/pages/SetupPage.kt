@@ -82,11 +82,11 @@ class SetupPage(ctx: Context) : Page(ctx) {
 
         list.add(sectionLabel("Shizuku (optional, recommended)"), top = 8, bottom = 10)
         val state = when (Priv.state) {
-            Priv.State.READY -> "Connected. Live touch, silent permissions and deep cleaning are on."
+            Priv.State.READY -> "Connected. Live touch, deeper cleaning and some system toggles work. Shizuku is not root: Android still asks for some permissions yourself."
             Priv.State.CONNECTING -> "Connecting to the helper…"
             Priv.State.NEEDS_PERMISSION -> "Shizuku is running. Tap to allow UniCosystem."
             Priv.State.NOT_RUNNING -> "Shizuku is installed but not started. Open it and start it (wireless debugging)."
-            Priv.State.NOT_INSTALLED -> "Install the Shizuku app to unlock live touch and silent setup."
+            Priv.State.NOT_INSTALLED -> "Optional. Install the Shizuku app for live touch and deeper cleaning. It is not root."
         }
         item(Icon.SHIELD, "Shizuku", state, Priv.state == Priv.State.READY) {
             when (Priv.state) {

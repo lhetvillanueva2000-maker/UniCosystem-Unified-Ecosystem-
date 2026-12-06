@@ -38,6 +38,8 @@ class RemoteBrowserActivity : Activity() {
     private var kind = RemoteFiles.KIND_PHOTOS
     private var listener: FileTransfer.Listener? = null
 
+    private var peerId: String? = null
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         Prefs.init(this)
@@ -48,7 +50,8 @@ class RemoteBrowserActivity : Activity() {
         setContentView(root)
         Edge.apply(this, root) { scaffold.applyInsets() }
 
-        val link = ScreenState.viewingPeer?.let { Hub.link(it) }
+        peerId = intent.getStringExtra("peer") ?: ScreenState.viewingPeer
+        val link = peerId?.let { Hub.link(it) }
         if (link == null) {
             scaffold.content.add(body("Start a screen share with a device first, then come back here."), top = 8)
             return
@@ -78,7 +81,7 @@ class RemoteBrowserActivity : Activity() {
     }
 
     private fun load() {
-        val link = ScreenState.viewingPeer?.let { Hub.link(it) } ?: return
+        val link = peerId?.let { Hub.link(it) } ?: return
         grid.removeAllViews()
         grid.add(caption("Loading…"))
         RemoteFiles.list(link, kind) { list ->
@@ -92,7 +95,7 @@ class RemoteBrowserActivity : Activity() {
     }
 
     private fun showMore() {
-        val link = ScreenState.viewingPeer?.let { Hub.link(it) } ?: return
+        val link = peerId?.let { Hub.link(it) } ?: return
         val side = ((resources.displayMetrics.widthPixels - 44.dpi - 12.dpi) / 3f).toInt()
         val end = minOf(entries.size, shown + 60)
         var i = shown

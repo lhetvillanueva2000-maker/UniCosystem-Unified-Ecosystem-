@@ -86,6 +86,7 @@ class EcosystemService : Service() {
     private val fileListener = object : FileTransfer.Listener {
         private val lastProgress = HashMap<Long, Long>()
         override fun onTransfer(t: TransferState) {
+            com.unicosystem.app.feature.fx.TransferOverlay.onTransfer(this@EcosystemService, t)
             if (t.outgoing || t.purpose != FileTransfer.PURPOSE_SAVE) return
             val id = Notif.ID_TRANSFER_BASE + (t.id % 500).toInt()
             if (t.finished) {
@@ -148,6 +149,7 @@ class EcosystemService : Service() {
         ScreenHost.start(this)
         ScreenViewer.start(this)
         DisplayController.start(this)
+        com.unicosystem.app.feature.remote.Remote.start(this)
         try { registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) } catch (_: Throwable) {}
         if (Prefs.moduleOn(Prefs.Module.ISLAND, false)) IslandController.start(this)
         if (Prefs.moduleOn(Prefs.Module.OFFSCREEN, false) && Perms.camera(this)) GestureService.start(this)

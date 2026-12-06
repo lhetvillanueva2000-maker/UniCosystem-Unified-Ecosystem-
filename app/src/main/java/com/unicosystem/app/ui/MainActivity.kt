@@ -16,6 +16,7 @@ import com.unicosystem.app.core.Prefs
 import com.unicosystem.app.core.Ui
 import com.unicosystem.app.core.dp
 import com.unicosystem.app.core.dpi
+import com.unicosystem.app.core.Metrics
 import com.unicosystem.app.core.net.Hub
 import com.unicosystem.app.core.net.PeerLink
 import com.unicosystem.app.core.net.PendingPair
@@ -42,20 +43,24 @@ import com.unicosystem.app.ui.kit.heading
 import com.unicosystem.app.ui.kit.hbox
 import com.unicosystem.app.ui.kit.label
 import com.unicosystem.app.ui.pages.DevicesPage
-import com.unicosystem.app.ui.pages.DisplayPage
+import com.unicosystem.app.ui.pages.ControlPage
 import com.unicosystem.app.ui.pages.HomePage
 import com.unicosystem.app.ui.pages.IslandPage
 import com.unicosystem.app.ui.pages.MenuPage
 import com.unicosystem.app.ui.pages.SetupPage
+import com.unicosystem.app.ui.pages.ToolsPage
 import java.io.File
 
-/** Single-activity shell: living background, five tabs in the dock, pushed sub-pages and sheets. */
+/** Single-activity shell: living background, six tabs in the dock, pushed sub-pages and sheets. */
 class MainActivity : Activity(), AppHost {
     companion object {
         @Volatile var visible = false
             private set
         private const val REQ_FILES = 61
         private const val REQ_GIF = 62
+        private const val REQ_DOC = 63
+        const val TAB_HOME = 0; const val TAB_DEVICES = 1; const val TAB_CONTROL = 2
+        const val TAB_TOOLS = 3; const val TAB_ISLAND = 4; const val TAB_MENU = 5
     }
 
     private lateinit var root: FrameLayout
@@ -65,7 +70,8 @@ class MainActivity : Activity(), AppHost {
     private lateinit var aurora: AuroraView
     override lateinit var sheets: SheetLayer
 
-    private val tabs = arrayOfNulls<Page>(5)
+    private val tabs = arrayOfNulls<Page>(6)
+    private var docCallback: ((List<Uri>) -> Unit)? = null
     private var tab = 0
     private var current: Page? = null
     private val stack = ArrayList<Page>()
@@ -95,11 +101,13 @@ class MainActivity : Activity(), AppHost {
 
         dock = DockView(
             this,
-            listOf(DockItem("Home", Icon.HOME), DockItem("Devices", Icon.DEVICES), DockItem("Display", Icon.DISPLAY), DockItem("Island", Icon.ISLAND), DockItem("Menu", Icon.MENU))
-        ) { selectTab(it) }
+            listOf(DockItem("Home", Icon.HOME), DockItem("Devices", Icon.DEVICES), DockItem("Control", Icon.CONTROL),
+                DockItem("Tools", Icon.TOOLS), DockItem("Island", Icon.ISLAND), DockItem("Menu", Icon.MENU)),
+            { selectTab(it) }
+        )
         dock.backdrop.source = contentRoot
         aurora.frameListeners.add { dock.invalidate() }
-        root.addView(dock, FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM).also { it.setMargins(14.dpi, 0, 14.dpi, 12.dpi) })
+        root.addView(dock, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL).also { it.setMargins(12.dpi, 0, 12.dpi, 12.dpi) })
 
         sheets = SheetLayer(this, contentRoot)
         root.addView(sheets, FrameLayout.LayoutParams(-1, -1))
@@ -156,7 +164,11 @@ class MainActivity : Activity(), AppHost {
     }
 
     private fun onInsets() {
-        (dock.layoutParams as FrameLayout.LayoutParams).bottomMargin = 12.dpi + Insets.bottom
+        (dock.layoutParams as FrameLayout.LayoutParams).let {
+            it.bottomMargin = 10.dpi + Insets.bottom
+            it.leftMargin = 12.dpi + Insets.left
+            it.rightMargin = 12.dpi + Insets.right
+        }
         dock.requestLayout()
         (current?.view as? Scaffold)?.applyInsets()
         sheets.onInsetsChanged()
@@ -166,10 +178,11 @@ class MainActivity : Activity(), AppHost {
 
     private fun makeTab(i: Int): Page {
         val p: Page = when (i) {
-            0 -> HomePage(this)
-            1 -> DevicesPage(this)
-            2 -> DisplayPage(this)
-            3 -> IslandPage(this)
+            TAB_HOME -> HomePage(this)
+            TAB_DEVICES -> DevicesPage(this)
+            TAB_CONTROL -> ControlPage(this)
+            TAB_TOOLS -> ToolsPage(this)
+            TAB_ISLAND -> IslandPage(this)
             else -> MenuPage(this)
         }
         p.host = this
@@ -238,6 +251,18 @@ class MainActivity : Activity(), AppHost {
         startActivityForResult(i, REQ_FILES)
     }
 
+    override fun pickDocument(mime: String, multiple: Boolean, onResult: (List<Uri>) -> Unit) {
+        docCallback = onResult
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime)
+        if (multiple) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        try { startActivityForResult(i, REQ_DOC) } catch (_: Throwable) { docCallback = null; toast("No file picker on this device") }
+    }
+
+    override fun restart() {
+        Metrics.reload()
+        recreate()
+    }
+
     override fun pickGif() {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
         startActivityForResult(i, REQ_GIF)
@@ -246,6 +271,16 @@ class MainActivity : Activity(), AppHost {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
+        if (req == REQ_DOC) {
+            val cb = docCallback; docCallback = null
+            val uris = ArrayList<Uri>()
+            if (res == RESULT_OK && data != null) {
+                data.clipData?.let { cd -> for (i in 0 until cd.itemCount) uris.add(cd.getItemAt(i).uri) }
+                if (uris.isEmpty()) data.data?.let { uris.add(it) }
+            }
+            cb?.invoke(uris)
+            return
+        }
         if (res != RESULT_OK || data == null) return
         when (req) {
             REQ_FILES -> {
@@ -284,7 +319,7 @@ class MainActivity : Activity(), AppHost {
         s.add(heading(if (p.incoming) "${p.link.peerName} wants to pair" else "Pair with ${p.link.peerName}?"), bottom = 6)
         s.add(body("Check that this code is exactly the same on both devices. If it is not, tap Cancel."), bottom = 18)
         val code = p.code.substring(0, 3) + "  " + p.code.substring(3)
-        val tv = label(code, 46f, Theme.TEXT, Theme.light, android.view.Gravity.CENTER)
+        val tv = label(code, 40f, Theme.TEXT, Theme.light, android.view.Gravity.CENTER)
         tv.letterSpacing = 0.12f
         s.add(tv, bottom = 22, top = 4)
         val row = hbox()
