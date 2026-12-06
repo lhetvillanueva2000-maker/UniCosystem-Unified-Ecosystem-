@@ -106,6 +106,15 @@ jobs:
           NOTES="notes/docs/release-notes/${TAG}.md"
           echo "Notes file: $NOTES ($(wc -c < "$NOTES") bytes)"
 
+          echo "--- what this token actually holds ---"
+          gh api "repos/$GITHUB_REPOSITORY" --jq '.permissions' || true
+          echo "--- what GitHub says the release endpoint needs ---"
+          gh api -i -X POST "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="diag-$TAG" -f target_commitish="${{ matrix.sha }}" \
+            -f name="diagnostic" -f body="diagnostic" 2>&1 \
+            | grep -iE "^HTTP/|x-accepted-github-permissions|x-oauth-scopes|x-github-request-id|\"message\"" || true
+          echo "--- end of diagnostics ---"
+
           if gh release create "${ARGS[@]}"; then
             echo "Published $TAG."
             exit 0
