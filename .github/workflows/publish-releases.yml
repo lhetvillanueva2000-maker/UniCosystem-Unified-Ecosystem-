@@ -102,5 +102,40 @@ jobs:
           else
             echo "::warning::The APK for $TAG did not build, so the release goes out without it."
           fi
-          gh release create "${ARGS[@]}"
-          echo "Published $TAG."
+
+          NOTES="notes/docs/release-notes/${TAG}.md"
+          echo "Notes file: $NOTES ($(wc -c < "$NOTES") bytes)"
+
+          if gh release create "${ARGS[@]}"; then
+            echo "Published $TAG."
+            exit 0
+          fi
+
+          echo "::warning::The normal publish was refused. Trying the REST call directly to see the real reason."
+          gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="$TAG" \
+            -f target_commitish="${{ matrix.sha }}" \
+            -f name="${{ matrix.title }}" \
+            -F body=@"$NOTES" \
+            --jq .html_url && { echo "Published $TAG through the REST call."; CREATED=1; } || CREATED=0
+
+          if [ "$CREATED" = "0" ]; then
+            echo "::warning::That was refused too. Trying again with a one-line body, to find out whether the notes are the problem."
+            if gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "${{ matrix.sha }}" \
+                 --title "${{ matrix.title }}" --notes "Release notes: docs/release-notes/${TAG}.md"; then
+              echo "::notice::The short body worked, so the full notes were what got refused."
+              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$NOTES" \
+                && echo "Full notes applied." \
+                || echo "::warning::Could not apply the full notes; the release is up with the short body."
+              CREATED=1
+            else
+              echo "::error::Creating the release for $TAG is refused whatever the body. This is not the notes."
+              exit 1
+            fi
+          fi
+
+          if [ "$CREATED" = "1" ] && [ -f "$APK" ]; then
+            gh release upload "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --clobber \
+              && echo "APK attached." \
+              || echo "::warning::Could not attach the APK."
+          fi
