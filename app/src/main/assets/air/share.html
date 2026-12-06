@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>UniCosystem share gesture</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; color: #fff; font-family: system-ui, -apple-system, Roboto, sans-serif; overflow: hidden; }
+  #wrap { position: relative; width: 100%; height: 100%; border-radius: 26px; overflow: hidden; background: #050816; }
+  video, canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+  video { filter: saturate(0.9) brightness(0.8); }
+  #veil { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(5,8,22,0.1) 0%, rgba(5,8,22,0.0) 40%, rgba(5,8,22,0.75) 100%); }
+  #hud { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 20px 20px; text-align: center; }
+  #state { font-size: 22px; font-weight: 600; letter-spacing: 0.2px; }
+  #hint { margin-top: 4px; font-size: 14px; opacity: 0.7; }
+  #ring { position: absolute; left: 50%; top: 42%; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 60px;
+          border: 3px solid rgba(255,255,255,0.25); transition: all .18s ease; opacity: 0; }
+  body.open #ring { opacity: 1; border-color: #6c8cff; box-shadow: 0 0 40px rgba(108,140,255,.55); transform: scale(1.15); }
+  body.closed #ring { opacity: 1; border-color: #4ade9a; box-shadow: 0 0 60px rgba(74,222,154,.7); transform: scale(0.62); background: rgba(74,222,154,.15); }
+  body.sent #ring { opacity: 1; border-color: #4ade9a; background: rgba(74,222,154,.35); transform: scale(1.4); }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <video id="cam" playsinline muted></video>
+  <canvas id="ov"></canvas>
+  <div id="veil"></div>
+  <div id="ring"></div>
+  <div id="hud"><div id="state">Starting camera…</div><div id="hint">Open your hand, then close it to send</div></div>
+</div>
+<script src="mediapipe/hands.js"></script>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var perf = q.get('perf') || 'balanced';
+  var cam = document.getElementById('cam');
+  var ov = document.getElementById('ov');
+  var octx = ov.getContext('2d');
+  var stateEl = document.getElementById('state');
+  var hintEl = document.getElementById('hint');
+  var off = document.createElement('canvas');
+  var offCtx = off.getContext('2d', { willReadFrequently: false });
+  window.__shareEvents = [];
+
+  function native(name, arg) {
+    try { if (window.UniNative && window.UniNative[name]) window.UniNative[name](arg); } catch (e) {}
+  }
+
+  function dist(a, b, asp) {
+    var dx = (a.x - b.x) * asp, dy = a.y - b.y, dz = (a.z - b.z) * asp;
+    return Math.sqrt(dx * dx + dy * dy + dz * dz);
+  }
+  function straight(lm, mcp, pip, tip, asp) {
+    var ax = (lm[pip].x - lm[mcp].x) * asp, ay = lm[pip].y - lm[mcp].y, az = (lm[pip].z - lm[mcp].z) * asp;
+    var bx = (lm[tip].x - lm[pip].x) * asp, by = lm[tip].y - lm[pip].y, bz = (lm[tip].z - lm[pip].z) * asp;
+    var la = Math.hypot(ax, ay, az), lb = Math.hypot(bx, by, bz);
+    if (la < 1e-6 || lb < 1e-6) return 0;
+    return (ax * bx + ay * by + az * bz) / (la * lb);
+  }
+  // Rotation independent: a finger is "extended" when it is straight AND its tip is farther from the wrist than its middle joint.
+  function fingerExtended(lm, mcp, pip, tip, asp) {
+    var s = straight(lm, mcp, pip, tip, asp);
+    var farther = dist(lm[tip], lm[0], asp) > dist(lm[pip], lm[0], asp) * 1.04;
+    return s > 0.50 && farther;
+  }
+  function classify(lm, asp) {
+    var idx = fingerExtended(lm, 5, 6, 8, asp);
+    var mid = fingerExtended(lm, 9, 10, 12, asp);
+    var rng = fingerExtended(lm, 13, 14, 16, asp);
+    var pnk = fingerExtended(lm, 17, 18, 20, asp);
+    var n = (idx ? 1 : 0) + (mid ? 1 : 0) + (rng ? 1 : 0) + (pnk ? 1 : 0);
+    // tip-to-palm closeness helps the fist case when fingers hide each other
+    var palm = dist(lm[0], lm[9], asp);
+    var curled = 0;
+    [8, 12, 16, 20].forEach(function (t) { if (dist(lm[t], lm[0], asp) < palm * 1.25) curled++; });
+    if (n >= 4 || (n === 3 && straight(lm, 17, 18, 20, asp) > 0.3 && !curled)) return 'OPEN';
+    if (n === 0 && curled >= 3) return 'CLOSED';
+    return 'NONE';
+  }
+
+  var armed = false, armedAt = 0, candidate = 'NONE', candCount = 0, shown = 'NONE', lastEmit = '';
+  var lastSent = 0;
+
+  function setUi(st, text, hint) {
+    document.body.className = st;
+    stateEl.textContent = text;
+    if (hint) hintEl.textContent = hint;
+  }
+
+  function onResults(res) {
+    octx.clearRect(0, 0, ov.width, ov.height);
+    var lm = res.multiHandLandmarks && res.multiHandLandmarks[0];
+    var cls = 'NONE';
+    if (lm) {
+      var asp = cam.videoWidth / Math.max(1, cam.videoHeight);
+      cls = classify(lm, asp);
+      octx.strokeStyle = cls === 'OPEN' ? '#6c8cff' : cls === 'CLOSED' ? '#4ade9a' : 'rgba(255,255,255,0.5)';
+      octx.fillStyle = octx.strokeStyle;
+      octx.lineWidth = 3;
+      var conns = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+      octx.beginPath();
+      conns.forEach(function (c) { octx.moveTo(lm[c[0]].x * ov.width, lm[c[0]].y * ov.height); octx.lineTo(lm[c[1]].x * ov.width, lm[c[1]].y * ov.height); });
+      octx.stroke();
+      lm.forEach(function (p) { octx.beginPath(); octx.arc(p.x * ov.width, p.y * ov.height, 3.2, 0, 6.3); octx.fill(); });
+    }
+    // 2 consistent frames before a change is accepted (noise guard without adding noticeable lag)
+    if (cls === candidate) candCount++; else { candidate = cls; candCount = 1; }
+    if (candCount >= 2 && candidate !== shown) {
+      shown = candidate;
+      var now = Date.now();
+      if (shown === 'OPEN') {
+        armed = true; armedAt = now;
+        setUi('open', 'Ready — close your hand to send', 'Hand open');
+        emit('OPEN');
+      } else if (shown === 'CLOSED') {
+        if (armed && now - armedAt < 8000 && now - lastSent > 1500) {
+          lastSent = now; armed = false;
+          setUi('sent', 'Sending…', 'Closed hand detected');
+          emit('CLOSED');
+        } else {
+          setUi('closed', 'Open your hand first', 'Then close it to send');
+        }
+      } else {
+        setUi('', armed ? 'Ready — close your hand to send' : 'Show an open hand', 'Open your hand, then close it to send');
+        if (armed && now - armedAt > 8000) { armed = false; setUi('', 'Show an open hand', 'Open your hand, then close it to send'); }
+      }
+    }
+  }
+
+  function emit(s) {
+    window.__shareEvents.push({ t: Date.now(), s: s });
+    native('onShareGesture', s);
+  }
+
+  var busy = false;
+  function loop(hands) {
+    function step() {
+      if (cam.readyState >= 2 && !busy && cam.currentTime !== loop.last) {
+        loop.last = cam.currentTime;
+        busy = true;
+        try { offCtx.drawImage(cam, 0, 0, off.width, off.height); } catch (e) {}
+        hands.send({ image: off }).catch(function () {}).finally(function () { busy = false; });
+      }
+      if (cam.requestVideoFrameCallback) cam.requestVideoFrameCallback(step); else requestAnimationFrame(step);
+    }
+    step();
+  }
+  loop.last = -1;
+
+  async function start() {
+    try {
+      var stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: perf === 'low' ? 20 : 30 }, facingMode: { ideal: 'user' } }
+      });
+      cam.srcObject = stream;
+      await cam.play();
+      var asp = cam.videoWidth / Math.max(1, cam.videoHeight);
+      var S = perf === 'low' ? 224 : 288;
+      if (asp >= 1) { off.width = S; off.height = Math.round(S / asp); } else { off.height = S; off.width = Math.round(S * asp); }
+      ov.width = 480; ov.height = Math.round(480 / asp);
+      var hands = new Hands({ locateFile: function (f) { return 'mediapipe/' + f; } });
+      await hands.setOptions({ maxNumHands: 1, modelComplexity: 0, minDetectionConfidence: 0.55, minTrackingConfidence: 0.5, selfieMode: false });
+      hands.onResults(onResults);
+      setUi('', 'Show an open hand', 'Open your hand, then close it to send');
+      native('onShareStatus', 'ready');
+      loop(hands);
+    } catch (e) {
+      stateEl.textContent = 'Camera unavailable';
+      hintEl.textContent = String(e && e.message || e);
+      native('onShareStatus', 'error:' + e);
+    }
+  }
+  window.uniStop = function () { try { var s = cam.srcObject; if (s) s.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} };
+  start();
+})();
+</script>
+</body>
+</html>

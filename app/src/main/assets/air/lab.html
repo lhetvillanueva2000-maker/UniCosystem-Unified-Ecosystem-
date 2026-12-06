@@ -1,0 +1,3467 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AirGesture Studio 4.1 — Adaptive FPS &amp; HD Spatial Gesture Engine</title>
+
+  <!-- Google Font: Inter & JetBrains Mono -->
+  <link rel="stylesheet" href="tailwind.css" />
+  <style>
+    body.uni-headless > *:not(script) { display: none !important; }
+    body.uni-headless video { display: block !important; position: fixed; left: 0; top: 0; width: 2px; height: 2px; opacity: 0.02; pointer-events: none; }
+  </style>
+  <script>
+    (function () {
+      var q = new URLSearchParams(location.search);
+      window.UNI_HEADLESS = q.get('headless') === '1';
+      window.UNI_AUTOSTART = q.get('autostart') === '1';
+      window.UNI_PERF = q.get('perf') || 'balanced';
+      window.UniBridge = {
+        emit: function (type) {
+          try { if (window.UniNative && window.UniNative.onGesture) window.UniNative.onGesture(type); } catch (e) {}
+          (window.__uniEvents = window.__uniEvents || []).push({ t: Date.now(), type: type });
+          try { document.dispatchEvent(new CustomEvent('uni-gesture', { detail: { type: type } })); } catch (e) {}
+        },
+        status: function (st) { try { if (window.UniNative && window.UniNative.onStatus) window.UniNative.onStatus(String(st)); } catch (e) {} }
+      };
+    })();
+  </script>
+  <script src="mediapipe/hands.js"></script>
+  <script src="mediapipe/drawing_utils.js"></script>
+
+  <style>
+    .gpu-layer {
+      will-change: transform;
+      transform: translate3d(0, 0, 0);
+    }
+
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    .studio-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .studio-scroll::-webkit-scrollbar-track {
+      background: rgba(255, 255, 255, 0.03);
+      border-radius: 9999px;
+    }
+    .studio-scroll::-webkit-scrollbar-thumb {
+      background: rgba(34, 211, 238, 0.32);
+      border-radius: 9999px;
+    }
+    .studio-scroll::-webkit-scrollbar-thumb:hover {
+      background: rgba(34, 211, 238, 0.58);
+    }
+
+    @keyframes tapRipple {
+      0% {
+        transform: translate3d(-50%, -50%, 0) scale(0.2);
+        opacity: 0.95;
+      }
+      100% {
+        transform: translate3d(-50%, -50%, 0) scale(2.8);
+        opacity: 0;
+      }
+    }
+    .animate-tap-ripple {
+      animation: tapRipple 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    @keyframes comboPop {
+      0% { transform: scale(0.86); }
+      45% { transform: scale(1.12); }
+      100% { transform: scale(1); }
+    }
+    .animate-combo-pop {
+      animation: comboPop 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    @keyframes flickStreak {
+      0% { opacity: 0.9; transform: scaleX(0.3); }
+      50% { opacity: 1; transform: scaleX(1.05); }
+      100% { opacity: 0; transform: scaleX(1.2); }
+    }
+    .animate-flick-streak {
+      animation: flickStreak 0.48s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    @keyframes pipPulseRing {
+      0% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.75); }
+      100% { box-shadow: 0 0 0 14px rgba(34, 211, 238, 0); }
+    }
+    .pip-confirm-ring {
+      animation: pipPulseRing 0.55s ease-out;
+    }
+
+    .magnet-active {
+      outline: 2px solid rgba(34, 211, 238, 0.75) !important;
+      outline-offset: 2px;
+      box-shadow: 0 0 22px rgba(34, 211, 238, 0.28) !important;
+    }
+  </style>
+</head>
+<body class="bg-[#090d16] text-slate-100 font-sans antialiased selection:bg-cyan-500/30 selection:text-cyan-200 overflow-x-hidden min-h-screen">
+
+  <!-- Ambient Studio Radial Lighting -->
+  <div class="pointer-events-none fixed inset-0 overflow-hidden z-0" aria-hidden="true">
+    <div class="absolute -top-48 -left-40 w-[34rem] h-[34rem] rounded-full bg-cyan-500/10 blur-3xl"></div>
+    <div class="absolute top-1/3 -right-44 w-[36rem] h-[36rem] rounded-full bg-indigo-600/10 blur-3xl"></div>
+    <div class="absolute bottom-0 left-1/4 w-[32rem] h-[32rem] rounded-full bg-emerald-500/8 blur-3xl"></div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- HARDWARE-ACCELERATED SMART STABILIZED AIR CURSOR (🎯 Cursor / ☝️ Flick) -->
+  <!-- ===================================================================== -->
+  <div
+    id="airCursor"
+    class="fixed top-0 left-0 z-50 pointer-events-none hidden gpu-layer"
+    style="transform: translate3d(-120px, -120px, 0);"
+    aria-hidden="true"
+  >
+    <div class="relative -translate-x-1/2 -translate-y-1/2 w-14 h-14 flex items-center justify-center">
+      <!-- Radial Hold Progress Ring -->
+      <svg class="w-14 h-14 -rotate-90 drop-shadow-[0_0_12px_rgba(34,211,238,0.65)]" viewBox="0 0 56 56">
+        <circle
+          cx="28"
+          cy="28"
+          r="22"
+          fill="rgba(9, 13, 22, 0.45)"
+          stroke="rgba(34, 211, 238, 0.35)"
+          stroke-width="3"
+        />
+        <circle
+          id="airCursorRing"
+          cx="28"
+          cy="28"
+          r="22"
+          fill="none"
+          stroke="#22d3ee"
+          stroke-width="3.5"
+          stroke-dasharray="138.23"
+          stroke-dashoffset="138.23"
+          stroke-linecap="round"
+        />
+      </svg>
+
+      <!-- Inner Stabilized Reticle Dot -->
+      <span
+        id="airCursorDot"
+        class="absolute w-3.5 h-3.5 rounded-full bg-cyan-300 shadow-[0_0_14px_#22d3ee] transition-transform duration-75"
+      ></span>
+
+      <!-- Live Mode Badge Right Next to Cursor -->
+      <span
+        id="airCursorBadge"
+        class="absolute left-12 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-full bg-[#090d16]/95 border border-cyan-400/45 text-[11px] font-semibold text-cyan-200 whitespace-nowrap shadow-lg"
+      >
+        🎯 Cursor
+      </span>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- STICKY TOP HEADER BAR & COMPACT GESTURE SIMULATOR STRIP               -->
+  <!-- ===================================================================== -->
+  <header class="sticky top-0 z-40 border-b border-white/10 bg-[#090d16]/88 backdrop-blur-xl">
+    <div class="max-w-[1680px] w-[96vw] mx-auto py-2.5 flex flex-wrap items-center justify-between gap-3">
+      
+      <!-- Brand Identity -->
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-400 via-sky-500 to-indigo-600 p-[1px] shadow-lg shadow-cyan-500/20">
+          <div class="w-full h-full rounded-[11px] bg-[#090d16] flex items-center justify-center text-base">
+            ⚡
+          </div>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-sm sm:text-base font-extrabold tracking-tight text-white">
+              AirGesture <span class="bg-gradient-to-r from-cyan-400 to-indigo-400 bg-clip-text text-transparent">Studio 4.1</span>
+            </h1>
+            <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
+              HD Camera • Adaptive FPS
+            </span>
+          </div>
+          <p class="text-[11px] text-slate-400 hidden md:block">Dual-Pipeline Spatial Engine &amp; Smart Stabilized Cursor</p>
+        </div>
+      </div>
+
+      <!-- Top-Level Workspace Tab Switcher -->
+      <nav
+        class="order-3 lg:order-2 w-full lg:w-auto flex items-center justify-center bg-[#111827]/90 p-1 rounded-2xl border border-white/10"
+        aria-label="Workspace Views"
+      >
+        <button
+          id="tabPlaygroundBtn"
+          type="button"
+          class="flex-1 lg:flex-initial px-4 py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-gradient-to-r from-cyan-500/25 to-indigo-500/25 text-white border border-cyan-400/40 shadow-sm transition cursor-pointer"
+        >
+          🧪 Playground &amp; Test Lab
+        </button>
+        <button
+          id="tabSettingsBtn"
+          type="button"
+          class="flex-1 lg:flex-initial px-4 py-1.5 rounded-xl text-xs sm:text-sm font-medium text-slate-400 hover:text-white border border-transparent transition cursor-pointer"
+        >
+          ⚙️ Settings &amp; Calibration
+        </button>
+      </nav>
+
+      <!-- Enable 1080p Camera Button -->
+      <div class="order-2 lg:order-3 flex items-center gap-2">
+        <button
+          id="webcamToggleBtn"
+          type="button"
+          class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-gradient-to-r from-cyan-500 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 text-white shadow-lg shadow-cyan-500/25 transition flex items-center gap-2 cursor-pointer"
+        >
+          <span id="webcamBtnDot" class="w-2 h-2 rounded-full bg-white"></span>
+          <span id="webcamBtnLabel">Enable 1080p Camera</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Compact Telemetry & 1-Click Gesture Simulator Strip -->
+    <div class="border-t border-white/5 bg-[#070a12]/85">
+      <div class="max-w-[1680px] w-[96vw] mx-auto py-1.5 flex flex-col xl:flex-row xl:items-center justify-between gap-2">
+        
+        <!-- Live Gesture Intent Telemetry Pill -->
+        <div class="flex items-center justify-between gap-3 px-3 py-1 rounded-xl bg-[#111827]/85 border border-white/10 min-w-0 xl:w-[27rem] shrink-0">
+          <div class="flex items-center gap-2 min-w-0">
+            <span id="hudEmoji" class="text-sm shrink-0">✨</span>
+            <span id="hudStatusText" class="text-xs font-medium text-slate-200 truncate">
+              Ready — Enable 1080p Camera or Click Any Simulator Pill
+            </span>
+          </div>
+          <span id="hudStateTag" class="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-400/25 shrink-0">
+            READY
+          </span>
+        </div>
+
+        <!-- Compact 1-Click Gesture Simulator Pills -->
+        <div id="quickSimBar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mr-1 shrink-0">Simulate:</span>
+
+          <button type="button" data-sim="FIST_PAUSE" class="sim-pill shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-amber-500/10 hover:bg-amber-500/20 text-amber-200 border border-amber-500/25 transition cursor-pointer">
+            ✊ Fist Pause
+          </button>
+
+          <button type="button" data-sim="PALM_RESUME" class="sim-pill shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-200 border border-emerald-500/25 transition cursor-pointer">
+            🖐️ Palm Resume
+          </button>
+
+          <button type="button" data-sim="TWO_FINGER_SWIPE" class="sim-pill shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-200 border border-cyan-500/25 transition cursor-pointer">
+            ✌️ 2-Finger Swipe
+          </button>
+
+          <button type="button" data-sim="THREE_FINGER_FLICK" class="sim-pill shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-violet-500/10 hover:bg-violet-500/20 text-violet-200 border border-violet-500/25 transition cursor-pointer">
+            🤟 3-Finger Flick
+          </button>
+
+          <button type="button" data-sim="CURSOR_CLICK" class="sim-pill shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-200 border border-indigo-500/25 transition cursor-pointer">
+            🎯 Cursor Click
+          </button>
+
+          <button type="button" data-sim="INDEX_SKIP" class="sim-pill shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 border border-sky-500/25 transition cursor-pointer">
+            ☝️ Index Skip
+          </button>
+        </div>
+
+      </div>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- TAB 1: 🧪 PLAYGROUND & TEST LAB (EXTRA-SPACIOUS 1680px / 96vw)        -->
+  <!-- ===================================================================== -->
+  <main id="viewPlayground" class="relative z-10 max-w-[1680px] w-[96vw] mx-auto py-7 space-y-9 pb-36">
+
+    <!-- =================================================================== -->
+    <!-- STAGE A: EXPANSIVE PIECE & CAROUSEL STAGE (✌️ 2F vs 🤟 3F FLICK)    -->
+    <!-- =================================================================== -->
+    <section class="rounded-3xl bg-[#111827]/75 backdrop-blur-xl border border-white/10 p-6 sm:p-8 shadow-2xl space-y-5">
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-cyan-400">Stage A / Expansive Piece &amp; Carousel Stage</span>
+            <span id="fingerModeBadge" class="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-cyan-500/15 text-cyan-200 border border-cyan-400/30">
+              ✌️ 2F: Smooth 1-Step • 🤟 3F: Fast Jump Flick
+            </span>
+          </div>
+          <h2 class="text-xl sm:text-2xl font-extrabold text-white mt-1">Left / Center / Right Spatial Stage</h2>
+          <p class="text-xs sm:text-sm text-slate-400">
+            <span class="text-cyan-300 font-semibold">✌️ Two Fingers</span> (open V or closed together) swipes smoothly 1 piece at a time • <span class="text-violet-300 font-semibold">🤟 Three Fingers</span> flicks swiftly from Left ↔ Right with high-velocity spring streaks.
+          </p>
+        </div>
+
+        <!-- Compact Piece Selector Buttons -->
+        <div class="flex items-center bg-[#090d16]/90 p-1 rounded-xl border border-white/10 gap-1">
+          <button type="button" data-piece="0" class="piece-tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition cursor-pointer">
+            ← Left: Spatial Canvas
+          </button>
+          <button type="button" data-piece="1" class="piece-tab-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-cyan-500/20 text-white border border-cyan-400/40 transition cursor-pointer">
+            Center: Gesture Reactor
+          </button>
+          <button type="button" data-piece="2" class="piece-tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition cursor-pointer">
+            Right: Audio &amp; Telemetry →
+          </button>
+        </div>
+      </div>
+
+      <!-- Bidirectional Swipe / Flick Charge Bar -->
+      <div class="space-y-1">
+        <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+          <span>← Swipe / Flick Left</span>
+          <span id="carouselChargeLabel" class="text-cyan-300">Charge: 0% • Ready</span>
+          <span>Swipe / Flick Right →</span>
+        </div>
+        <div class="w-full h-2 rounded-full bg-white/10 overflow-hidden relative">
+          <div class="absolute inset-y-0 left-1/2 w-[2px] bg-white/30 z-10"></div>
+          <div
+            id="carouselChargeFill"
+            class="h-full bg-gradient-to-r from-cyan-400 via-indigo-400 to-violet-400 rounded-full gpu-layer"
+            style="width: 0%; margin-left: 50%;"
+          ></div>
+        </div>
+      </div>
+
+      <!-- Tall, Spacious 3-Panel Carousel Viewport -->
+      <div id="carouselViewport" class="relative overflow-hidden rounded-2xl border border-white/10 bg-[#090d16]/85 min-h-[360px] sm:min-h-[400px] cursor-grab active:cursor-grabbing select-none">
+        
+        <!-- Motion Streak Overlay (Flashes during 🤟 3-Finger Fast Flick) -->
+        <div
+          id="flickStreakOverlay"
+          class="pointer-events-none absolute inset-0 z-20 hidden bg-gradient-to-r from-transparent via-violet-400/25 to-transparent"
+        ></div>
+
+        <div
+          id="carouselTrack"
+          class="flex w-[300%] h-full min-h-[360px] sm:min-h-[400px] transition-transform duration-300 ease-out gpu-layer"
+          style="transform: translate3d(-33.3333%, 0, 0);"
+        >
+          <!-- =============================================================== -->
+          <!-- PANEL 0: LEFT PIECE — SPATIAL CONSTELLATION CANVAS              -->
+          <!-- =============================================================== -->
+          <div class="w-1/3 p-6 sm:p-10 flex flex-col lg:flex-row items-center justify-between gap-8 bg-gradient-to-br from-cyan-950/35 via-[#0c1220] to-[#090d16]">
+            <div class="space-y-4 max-w-xl">
+              <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
+                ◀ LEFT PIECE • SPATIAL CANVAS
+              </div>
+              <h3 class="text-2xl sm:text-3xl font-extrabold text-white">Interactive Spatial Node Field</h3>
+              <p class="text-sm text-slate-300 leading-relaxed">
+                Move your <span class="text-cyan-300 font-semibold">🎯 Smart Air Cursor</span> (or mouse/touch) across the spatial field on the right to bend the constellation nodes, or pinch-click inside the canvas to spawn harmonic ripples.
+              </p>
+              <div class="flex flex-wrap items-center gap-2 pt-1 text-xs font-mono">
+                <span id="spatialCoordPill" class="px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-cyan-200">
+                  Field Vector: (0.50, 0.50)
+                </span>
+                <button id="spawnSpatialPulseBtn" type="button" class="px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/35 transition cursor-pointer">
+                  ✦ Emit Node Pulse
+                </button>
+              </div>
+            </div>
+
+            <div class="w-full lg:w-[480px] h-64 sm:h-72 rounded-2xl border border-cyan-500/25 bg-[#070a12] overflow-hidden relative shadow-inner">
+              <canvas id="spatialCanvas" width="480" height="288" class="w-full h-full block"></canvas>
+            </div>
+          </div>
+
+          <!-- =============================================================== -->
+          <!-- PANEL 1: CENTER PIECE — KINETIC GESTURE REACTOR (DEFAULT)       -->
+          <!-- =============================================================== -->
+          <div class="w-1/3 p-6 sm:p-10 flex flex-col lg:flex-row items-center justify-between gap-8 bg-gradient-to-br from-indigo-950/40 via-[#0c1220] to-[#090d16]">
+            <div class="space-y-4 max-w-xl">
+              <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold bg-indigo-500/15 text-indigo-300 border border-indigo-400/30">
+                ◆ CENTER PIECE • GESTURE REACTOR
+              </div>
+              <h3 class="text-2xl sm:text-3xl font-extrabold text-white">Dual-Speed Swipe &amp; Flick Core</h3>
+              <p class="text-sm text-slate-300 leading-relaxed">
+                Test both horizontal navigation speeds right here:
+                <br />• <strong>✌️ Two Fingers</strong>: Controlled 1-step transition (<span class="text-cyan-300">Center → Right</span> or <span class="text-cyan-300">Center → Left</span>).
+                <br />• <strong>🤟 Three Fingers</strong>: High-velocity spring flick that jumps across the carousel with a violet motion streak!
+              </p>
+              <div class="flex flex-wrap gap-2 pt-1">
+                <button id="reactorBoostBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/35 transition cursor-pointer">
+                  ⚡ Excite Reactor Core
+                </button>
+                <span id="reactorStateBadge" class="px-3 py-1.5 rounded-xl text-xs font-mono bg-white/5 border border-white/10 text-slate-300">
+                  Core Harmonic: 60.0 Hz
+                </span>
+              </div>
+            </div>
+
+            <div class="w-full lg:w-[480px] h-64 sm:h-72 rounded-2xl border border-indigo-500/25 bg-[#070a12] overflow-hidden relative flex items-center justify-center">
+              <canvas id="reactorCanvas" width="480" height="288" class="w-full h-full block"></canvas>
+            </div>
+          </div>
+
+          <!-- =============================================================== -->
+          <!-- PANEL 2: RIGHT PIECE — TELEMETRY & HARMONIC PAD LAB             -->
+          <!-- =============================================================== -->
+          <div class="w-1/3 p-6 sm:p-10 flex flex-col lg:flex-row items-center justify-between gap-8 bg-gradient-to-br from-violet-950/35 via-[#0c1220] to-[#090d16]">
+            <div class="space-y-4 max-w-xl">
+              <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold bg-violet-500/15 text-violet-300 border border-violet-400/30">
+                ▶ RIGHT PIECE • TELEMETRY &amp; AUDIO LAB
+              </div>
+              <h3 class="text-2xl sm:text-3xl font-extrabold text-white">Tactile Synth Pads &amp; Signal Scope</h3>
+              <p class="text-sm text-slate-300 leading-relaxed">
+                Aim your <span class="text-cyan-300 font-semibold">🎯 Smart Stabilized Cursor</span> over any of the 6 harmonic synth pads on the right—watch magnetic snap lock onto the pad center, then pinch to trigger polyphonic Web Audio chords!
+              </p>
+              <div class="flex flex-wrap gap-2 text-xs font-mono text-violet-200">
+                <span class="px-3 py-1.5 rounded-xl bg-white/5 border border-white/10">🧲 Magnetic Pad Lock</span>
+                <span class="px-3 py-1.5 rounded-xl bg-white/5 border border-white/10">🎹 Zero-Latency Synth</span>
+              </div>
+            </div>
+
+            <!-- 6 Interactive Synth Pads -->
+            <div id="harmonicPadGrid" class="w-full lg:w-[480px] grid grid-cols-3 gap-3">
+              <!-- Populated via JS -->
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- STAGE B: SPACIOUS AIR CURSOR & EASY-CLICK TARGET ARENA              -->
+    <!-- =================================================================== -->
+    <section class="rounded-3xl bg-[#111827]/75 backdrop-blur-xl border border-white/10 p-6 sm:p-8 shadow-2xl space-y-6">
+      <div class="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-indigo-400">Stage B / Smart Stabilized Air Cursor Arena</span>
+            <span id="magnetStatusBadge" class="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-cyan-500/15 text-cyan-200 border border-cyan-400/30">
+              🧲 Magnet: Scanning Targets
+            </span>
+          </div>
+          <h2 class="text-xl sm:text-2xl font-extrabold text-white mt-1">Zero-Shake Aiming, Magnetic Snap &amp; Easy Pinch Multi-Tap</h2>
+          <p class="text-xs sm:text-sm text-slate-400">
+            Point at the camera (<span class="text-cyan-300 font-semibold">🎯 Cursor Mode</span>) for zero-shake aiming + 30px magnetic button lock + 150ms click-freeze • Pinch quickly (<span class="text-violet-300 font-semibold">&lt;320ms</span>) for 1x/2x/3x/4x+ taps, or hold (<span class="text-emerald-300 font-semibold">&gt;320ms</span>) to drag.
+          </p>
+        </div>
+
+        <button
+          id="resetArenaBtn"
+          type="button"
+          class="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-300 transition cursor-pointer"
+        >
+          Reset Arena Counters
+        </button>
+      </div>
+
+      <!-- Spacious Open Target Grid -->
+      <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
+        
+        <!-- Left 5 Cols: Rapid Multi-Tap Arena Pad -->
+        <div class="xl:col-span-5">
+          <div
+            id="multiTapArenaPad"
+            role="button"
+            tabindex="0"
+            data-magnet="true"
+            data-magnet-label="Multi-Tap Combo Pad"
+            class="relative h-full min-h-[290px] rounded-2xl bg-gradient-to-br from-violet-950/35 via-[#090d16] to-indigo-950/35 border-2 border-dashed border-violet-400/40 hover:border-violet-400/75 p-7 flex flex-col items-center justify-center text-center overflow-hidden cursor-pointer select-none transition active:scale-[0.99]"
+          >
+            <div class="relative z-10 space-y-2.5 pointer-events-none">
+              <div
+                id="comboBadge"
+                class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-violet-500/20 border border-violet-400/40 text-sm sm:text-base font-extrabold text-violet-200"
+              >
+                <span>🎯</span>
+                <span id="comboText">0x Ready — Pinch or Tap Rapidly!</span>
+              </div>
+
+              <div class="text-4xl sm:text-5xl font-black tracking-tight text-white" id="totalTapsReadout">
+                0 <span class="text-base font-semibold text-slate-400">Taps</span>
+              </div>
+
+              <p class="text-xs font-mono text-slate-400" id="tapSpeedReadout">
+                Interval: — ms • Zero-Cooldown Pinch Release
+              </p>
+            </div>
+
+            <div class="relative z-10 w-full max-w-xs mt-6 space-y-1 pointer-events-none">
+              <div class="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                <div id="comboDecayBar" class="h-full bg-gradient-to-r from-violet-400 to-cyan-400 rounded-full" style="width: 0%;"></div>
+              </div>
+              <p class="text-[10px] text-slate-400">450ms multi-tap combo window</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Middle 4 Cols: 4 Large, Generously Spaced Magnetic Target Buttons -->
+        <div class="xl:col-span-4 rounded-2xl bg-[#090d16]/85 border border-white/10 p-6 flex flex-col justify-between gap-4">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold uppercase tracking-wider text-cyan-300">🧲 Magnetic Target Nodes</span>
+            <span id="nodeHitsReadout" class="text-xs font-mono text-slate-400">Hits: 0</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-4 flex-1">
+            <button
+              type="button"
+              data-magnet="true"
+              data-magnet-label="Alpha Node"
+              class="arena-node-btn rounded-2xl bg-cyan-500/12 hover:bg-cyan-500/22 border border-cyan-400/35 p-4 flex flex-col items-center justify-center gap-1.5 text-center transition cursor-pointer"
+            >
+              <span class="text-2xl">💠</span>
+              <span class="text-xs font-bold text-white">Alpha Node</span>
+              <span class="node-count text-[11px] font-mono text-cyan-300">0 clicks</span>
+            </button>
+
+            <button
+              type="button"
+              data-magnet="true"
+              data-magnet-label="Beta Pulse"
+              class="arena-node-btn rounded-2xl bg-indigo-500/12 hover:bg-indigo-500/22 border border-indigo-400/35 p-4 flex flex-col items-center justify-center gap-1.5 text-center transition cursor-pointer"
+            >
+              <span class="text-2xl">🔮</span>
+              <span class="text-xs font-bold text-white">Beta Pulse</span>
+              <span class="node-count text-[11px] font-mono text-indigo-300">0 clicks</span>
+            </button>
+
+            <button
+              type="button"
+              data-magnet="true"
+              data-magnet-label="Gamma Lock"
+              class="arena-node-btn rounded-2xl bg-emerald-500/12 hover:bg-emerald-500/22 border border-emerald-400/35 p-4 flex flex-col items-center justify-center gap-1.5 text-center transition cursor-pointer"
+            >
+              <span class="text-2xl">🛡️</span>
+              <span class="text-xs font-bold text-white">Gamma Lock</span>
+              <span class="node-count text-[11px] font-mono text-emerald-300">0 clicks</span>
+            </button>
+
+            <button
+              type="button"
+              data-magnet="true"
+              data-magnet-label="Delta Boost"
+              class="arena-node-btn rounded-2xl bg-amber-500/12 hover:bg-amber-500/22 border border-amber-400/35 p-4 flex flex-col items-center justify-center gap-1.5 text-center transition cursor-pointer"
+            >
+              <span class="text-2xl">⚡</span>
+              <span class="text-xs font-bold text-white">Delta Boost</span>
+              <span class="node-count text-[11px] font-mono text-amber-300">0 clicks</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Right 3 Cols: Pinch-Hold & Drag Precision Slider + Charge Orb -->
+        <div class="xl:col-span-3 flex flex-col justify-between gap-4">
+          
+          <!-- Pinch-Hold & Drag Precision Slider -->
+          <div class="rounded-2xl bg-[#090d16]/85 border border-white/10 p-5 space-y-4 flex-1 flex flex-col justify-center">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-cyan-300">🎚️ Pinch-Hold &amp; Drag Slider</span>
+              <span id="arenaSliderVal" class="text-xs font-mono font-bold text-white">50%</span>
+            </div>
+
+            <div
+              id="arenaSliderTrack"
+              data-magnet="true"
+              data-magnet-label="Precision Drag Slider"
+              class="relative h-10 flex items-center cursor-pointer select-none px-1"
+            >
+              <div class="w-full h-3 rounded-full bg-white/10 overflow-hidden">
+                <div id="arenaSliderFill" class="h-full bg-gradient-to-r from-cyan-400 to-indigo-500 rounded-full" style="width: 50%;"></div>
+              </div>
+              <div
+                id="arenaSliderThumb"
+                class="absolute w-7 h-7 -ml-3.5 rounded-full bg-white border-2 border-cyan-400 shadow-lg shadow-cyan-500/40 pointer-events-none"
+                style="left: 50%;"
+              ></div>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">
+              Hold pinch (&gt;320ms) on the slider and glide left/right to drag smoothly.
+            </p>
+          </div>
+
+          <!-- Pinch-Hold Charge Orb -->
+          <div class="rounded-2xl bg-[#090d16]/85 border border-white/10 p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-emerald-300">✊/👌 Hold Charge Pad</span>
+              <span id="holdChargeCount" class="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
+                0x Charged
+              </span>
+            </div>
+
+            <button
+              id="holdChargePadBtn"
+              type="button"
+              data-magnet="true"
+              data-magnet-label="Hold Charge Pad"
+              class="relative w-full py-4 px-4 rounded-xl bg-[#111827] border border-emerald-400/35 overflow-hidden text-xs sm:text-sm font-bold text-white cursor-pointer select-none"
+            >
+              <div id="holdChargeBar" class="absolute inset-y-0 left-0 bg-gradient-to-r from-emerald-500/40 to-cyan-500/40 pointer-events-none" style="width: 0%;"></div>
+              <span id="holdChargeLabel" class="relative z-10">Hold Pinch (or Press) to Charge</span>
+            </button>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- STAGE C: DUAL MEDIA HUB (✊ FIST PAUSE / 🖐️ PALM RESUME / ☝️ SKIP)  -->
+    <!-- =================================================================== -->
+    <section class="rounded-3xl bg-[#111827]/75 backdrop-blur-xl border border-white/10 p-6 sm:p-8 shadow-2xl space-y-6">
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-emerald-400">Stage C / Dual Media Hub (Music + Video)</span>
+            <span id="mediaMemoryPill" class="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-white/5 text-slate-300 border border-white/10">
+              lastPlayingSet: None
+            </span>
+          </div>
+          <h2 class="text-xl sm:text-2xl font-extrabold text-white mt-1">Closed Fist Pause (✊), Open Palm Resume (🖐️) &amp; Standing Index Flick (☝️)</h2>
+          <p class="text-xs sm:text-sm text-slate-400">
+            <span class="text-amber-300 font-semibold">✊ Closed Fist</span> pauses active players (Music, Video, or BOTH) • <span class="text-emerald-300 font-semibold">🖐️ Open Palm</span> resumes the exact paused set • <span class="text-sky-300 font-semibold">☝️ Standing Index Flick L/R</span> re-tracks or skips.
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="playBothMediaBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-emerald-500/25 to-cyan-500/25 hover:from-emerald-500/35 hover:to-cyan-500/35 text-emerald-200 border border-emerald-400/35 transition cursor-pointer">
+            ▶ Play Both
+          </button>
+          <button id="playMusicOnlyBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition cursor-pointer">
+            🎵 Music Only
+          </button>
+          <button id="playVideoOnlyBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition cursor-pointer">
+            🎬 Video Only
+          </button>
+          <button id="fistPauseSimBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/30 transition cursor-pointer">
+            ✊ Fist Pause
+          </button>
+          <button id="palmResumeSimBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-400/30 transition cursor-pointer">
+            🖐️ Palm Resume
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        
+        <!-- LEFT PLAYER: Polyphonic Ambient Synth Music Player -->
+        <div id="musicDeckCard" class="rounded-2xl bg-[#090d16]/90 border border-white/10 p-6 flex flex-col justify-between gap-5 transition-colors">
+          <div class="flex items-start justify-between gap-3">
+            <div class="flex items-center gap-4 min-w-0">
+              <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-cyan-500 to-indigo-600 p-0.5 shrink-0">
+                <div id="musicCoverEmoji" class="w-full h-full rounded-[14px] bg-[#090d16] flex items-center justify-center text-3xl">
+                  🎹
+                </div>
+              </div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="text-[10px] font-bold uppercase tracking-wider text-cyan-400">POLYPHONIC SYNTH DECK</span>
+                  <span id="musicStateBadge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-400/30">
+                    PAUSED
+                  </span>
+                </div>
+                <h3 id="musicTitleText" class="text-lg sm:text-xl font-bold text-white truncate mt-0.5">Aether Drift</h3>
+                <p id="musicSubtitleText" class="text-xs text-slate-400 truncate">Polyphonic Web Audio Synth • 108 BPM</p>
+              </div>
+            </div>
+
+            <button
+              id="musicPlayToggleBtn"
+              type="button"
+              data-magnet="true"
+              data-magnet-label="Music Play/Pause"
+              class="w-11 h-11 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/40 text-cyan-200 flex items-center justify-center shrink-0 transition cursor-pointer"
+            >
+              <span id="musicPlayIcon" class="text-base">▶</span>
+            </button>
+          </div>
+
+          <!-- 24-Bar Live Equalizer -->
+          <div id="musicEqualizer" class="h-16 px-3 py-2 rounded-xl bg-white/[0.03] border border-white/5 flex items-end justify-between gap-1" aria-hidden="true"></div>
+
+          <!-- Scrubber & Track Buttons -->
+          <div class="space-y-3">
+            <div class="space-y-1">
+              <div id="musicScrubberBar" class="w-full h-2 rounded-full bg-white/10 overflow-hidden cursor-pointer">
+                <div id="musicScrubberFill" class="h-full bg-gradient-to-r from-cyan-400 to-indigo-500 rounded-full" style="width: 20%;"></div>
+              </div>
+              <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                <span id="musicTimeCur">0:24</span>
+                <span id="musicTimeMax">2:00</span>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-2">
+              <button id="musicPrevTrackBtn" type="button" class="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-300 transition cursor-pointer">
+                ⏮ Re-track
+              </button>
+              <div id="musicTrackSelector" class="flex items-center gap-1.5"></div>
+              <button id="musicNextTrackBtn" type="button" class="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-300 transition cursor-pointer">
+                Skip ⏭
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT PLAYER: Adaptive-FPS Visual Storyboard Video Player -->
+        <div id="videoDeckCard" class="rounded-2xl bg-[#090d16]/90 border border-white/10 p-6 flex flex-col justify-between gap-5 transition-colors">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-400">ADAPTIVE VISUAL STORYBOARD</span>
+                <span id="videoStateBadge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-400/30">
+                  PAUSED
+                </span>
+              </div>
+              <h3 id="videoTitleText" class="text-lg sm:text-xl font-bold text-white truncate mt-0.5">Scene 1: Orbital Prism Tunnel</h3>
+              <p id="videoSubtitleText" class="text-xs text-slate-400 truncate">Procedural Canvas Stream • Adaptive FPS</p>
+            </div>
+
+            <button
+              id="videoPlayToggleBtn"
+              type="button"
+              data-magnet="true"
+              data-magnet-label="Video Play/Pause"
+              class="w-11 h-11 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/40 text-indigo-200 flex items-center justify-center shrink-0 transition cursor-pointer"
+            >
+              <span id="videoPlayIcon" class="text-base">▶</span>
+            </button>
+          </div>
+
+          <!-- Adaptive-FPS Storyboard Canvas -->
+          <div class="relative h-32 rounded-xl overflow-hidden border border-white/10 bg-[#050811]">
+            <canvas id="storyboardCanvas" width="560" height="160" class="w-full h-full block"></canvas>
+            <div id="videoPauseCurtain" class="absolute inset-0 bg-black/55 backdrop-blur-[1px] flex items-center justify-center">
+              <span class="px-3.5 py-1.5 rounded-full bg-[#090d16]/95 border border-white/15 text-xs font-semibold text-slate-200">
+                ⏸ Paused — Show 🖐️ Open Palm to Resume
+              </span>
+            </div>
+          </div>
+
+          <!-- Video Scrubber & Scene Switcher -->
+          <div class="space-y-3">
+            <div class="space-y-1">
+              <div id="videoScrubberBar" class="w-full h-2 rounded-full bg-white/10 overflow-hidden cursor-pointer">
+                <div id="videoScrubberFill" class="h-full bg-gradient-to-r from-indigo-400 to-rose-500 rounded-full" style="width: 30%;"></div>
+              </div>
+              <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                <span id="videoTimeCur">0:36</span>
+                <span id="videoTimeMax">2:00</span>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-2">
+              <button id="videoPrevSceneBtn" type="button" class="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-300 transition cursor-pointer">
+                ⏮ Prev Scene
+              </button>
+              <span id="videoSceneCountText" class="text-xs font-mono text-slate-400">Scene 1 / 4</span>
+              <button id="videoNextSceneBtn" type="button" class="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-300 transition cursor-pointer">
+                Next Scene ⏭
+              </button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- STAGE D: TALL INERTIAL SCROLL FEED (✌️ 1:1 SCROLL vs 🤟 3.5x FLICK)   -->
+    <!-- =================================================================== -->
+    <section class="rounded-3xl bg-[#111827]/75 backdrop-blur-xl border border-white/10 p-6 sm:p-8 shadow-2xl space-y-5">
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <span class="text-xs font-bold uppercase tracking-wider text-violet-400">Stage D / Tall Inertial Vertical Feed</span>
+          <h2 class="text-xl sm:text-2xl font-extrabold text-white mt-1">2-Finger Normal Vertical Scroll (✌️) vs 3-Finger Fast Flick (🤟)</h2>
+          <p class="text-xs sm:text-sm text-slate-400">
+            Move <span class="text-cyan-300 font-semibold">✌️ Two Fingers</span> vertically for steady 1:1 reading scroll, or flick <span class="text-violet-300 font-semibold">🤟 Three Fingers</span> up/down for a 3.5x high-momentum inertial glide.
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <span id="scrollModeBadge" class="px-3 py-1.5 rounded-xl bg-[#090d16] border border-white/10 text-xs font-mono text-cyan-300">
+            Mode: Standby
+          </span>
+          <span id="scrollVelocityBadge" class="px-3 py-1.5 rounded-xl bg-[#090d16] border border-white/10 text-xs font-mono text-violet-300">
+            0 px/s
+          </span>
+          <span id="scrollProgressBadge" class="px-3 py-1.5 rounded-xl bg-[#090d16] border border-white/10 text-xs font-mono text-slate-300">
+            0%
+          </span>
+          <button id="feedScrollTopBtn" type="button" class="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-200 transition cursor-pointer">
+            ↑ Top
+          </button>
+        </div>
+      </div>
+
+      <!-- Scroll Progress Bar -->
+      <div class="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+        <div id="feedScrollProgressBar" class="h-full bg-gradient-to-r from-cyan-400 via-indigo-400 to-violet-400 rounded-full" style="width: 0%;"></div>
+      </div>
+
+      <!-- Tall Scrollable Feed -->
+      <div
+        id="verticalFeedList"
+        class="h-[460px] overflow-y-auto studio-scroll pr-2 space-y-3.5 rounded-2xl bg-[#090d16]/70 border border-white/10 p-5"
+      >
+        <!-- Populated via JS -->
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- TAB 2: ⚙️ SETTINGS & CALIBRATION (CLEAN max-w-5xl LAYOUT)             -->
+  <!-- ===================================================================== -->
+  <section id="viewSettings" class="hidden relative z-10 max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-8 pb-36">
+    
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <span class="text-xs font-bold uppercase tracking-wider text-cyan-400">Engine Calibration &amp; Diagnostics</span>
+        <h2 class="text-2xl font-extrabold text-white mt-0.5">Settings &amp; Calibration</h2>
+        <p class="text-xs sm:text-sm text-slate-400">
+          Tune swipe/flick speeds, 3-stage smart cursor stabilization, magnetic snap radius, easy pinch threshold, and 3D pointing Z-threshold.
+        </p>
+      </div>
+
+      <button
+        id="resetFactorySettingsBtn"
+        type="button"
+        class="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs sm:text-sm font-semibold text-slate-200 transition cursor-pointer"
+      >
+        ↺ Reset Factory Defaults
+      </button>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      
+      <!-- Left 7 Cols: Calibration Sliders -->
+      <div class="lg:col-span-7 space-y-6">
+        
+        <div class="rounded-3xl bg-[#111827]/80 backdrop-blur-xl border border-white/10 p-6 space-y-5 shadow-xl">
+          <h3 class="text-base font-bold text-white flex items-center gap-2">
+            <span>🎚️</span> Gesture &amp; Smart Cursor Calibration
+          </h3>
+
+          <div class="space-y-4">
+            <!-- 2-Finger Swipe Speed -->
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <label for="cfgTwoFingerSpeed" class="font-medium text-slate-300">✌️ 2-Finger Swipe &amp; Scroll Speed</label>
+                <span id="cfgTwoFingerSpeedVal" class="font-mono text-cyan-300 font-bold">1.0x</span>
+              </div>
+              <input id="cfgTwoFingerSpeed" type="range" min="0.5" max="2.0" step="0.1" value="1.0" class="w-full accent-cyan-400 cursor-pointer" />
+            </div>
+
+            <!-- 3-Finger Flick Multiplier -->
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <label for="cfgThreeFingerMult" class="font-medium text-slate-300">🤟 3-Finger Flick Multiplier</label>
+                <span id="cfgThreeFingerMultVal" class="font-mono text-violet-300 font-bold">3.5x</span>
+              </div>
+              <input id="cfgThreeFingerMult" type="range" min="2.0" max="5.0" step="0.1" value="3.5" class="w-full accent-violet-400 cursor-pointer" />
+            </div>
+
+            <!-- Cursor Stabilization Strength -->
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <label for="cfgCursorStabilization" class="font-medium text-slate-300">🎯 Cursor Stabilization Strength (Deadzone &amp; Smoothing)</label>
+                <span id="cfgCursorStabilizationVal" class="font-mono text-emerald-300 font-bold">75%</span>
+              </div>
+              <input id="cfgCursorStabilization" type="range" min="0.20" max="1.00" step="0.05" value="0.75" class="w-full accent-emerald-400 cursor-pointer" />
+            </div>
+
+            <!-- Magnetic Snap Strength / Radius -->
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <label for="cfgMagnetRadius" class="font-medium text-slate-300">🧲 Magnetic Target Snap Radius</label>
+                <span id="cfgMagnetRadiusVal" class="font-mono text-cyan-300 font-bold">30 px</span>
+              </div>
+              <input id="cfgMagnetRadius" type="range" min="0" max="60" step="5" value="30" class="w-full accent-cyan-400 cursor-pointer" />
+            </div>
+
+            <!-- Easy Pinch Click Sensitivity -->
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <label for="cfgPinchRatio" class="font-medium text-slate-300">👌 Easy Pinch Click Sensitivity (Higher = Easier Click)</label>
+                <span id="cfgPinchRatioVal" class="font-mono text-indigo-300 font-bold">0.44</span>
+              </div>
+              <input id="cfgPinchRatio" type="range" min="0.30" max="0.56" step="0.02" value="0.44" class="w-full accent-indigo-400 cursor-pointer" />
+            </div>
+
+            <!-- Pointing vs Standing Index Z-Threshold -->
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <label for="cfgPointingZ" class="font-medium text-slate-300">☝️ Pointing vs Standing Index Z-Threshold</label>
+                <span id="cfgPointingZVal" class="font-mono text-sky-300 font-bold">0.035</span>
+              </div>
+              <input id="cfgPointingZ" type="range" min="0.010" max="0.080" step="0.005" value="0.035" class="w-full accent-sky-400 cursor-pointer" />
+              <p class="text-[10px] text-slate-400 mt-1">Separates forward-pointing Air Cursor from upright standing Index Quick Flick.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Individual Gesture Toggles -->
+        <div class="rounded-3xl bg-[#111827]/80 backdrop-blur-xl border border-white/10 p-6 space-y-4 shadow-xl">
+          <h3 class="text-base font-bold text-white flex items-center gap-2">
+            <span>🎛️</span> Individual Gesture Toggles
+          </h3>
+          <div id="settingsGestureToggles" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <!-- Populated via JS -->
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Right 5 Cols: Live Diagnostic Telemetry Panel -->
+      <div class="lg:col-span-5 space-y-6">
+        <div class="rounded-3xl bg-[#090d16]/95 backdrop-blur-xl border border-cyan-500/25 p-6 space-y-4 shadow-xl">
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-bold text-white flex items-center gap-2">
+              <span>📡</span> Live Engine Telemetry
+            </h3>
+            <span id="diagRenderFpsPill" class="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
+              Adaptive FPS
+            </span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5 text-xs font-mono">
+            <div class="p-3 rounded-xl bg-white/[0.03] border border-white/10">
+              <span class="text-[10px] text-slate-400 block">CAMERA STREAM</span>
+              <span id="diagResText" class="text-cyan-300 font-bold">Standby (1080p)</span>
+            </div>
+            <div class="p-3 rounded-xl bg-white/[0.03] border border-white/10">
+              <span class="text-[10px] text-slate-400 block">AI PIPELINE (320px max-side)</span>
+              <span id="diagAiRateText" class="text-emerald-300 font-bold">0 Hz • 0.0 ms</span>
+            </div>
+            <div class="p-3 rounded-xl bg-white/[0.03] border border-white/10">
+              <span class="text-[10px] text-slate-400 block">ACTIVE GESTURE</span>
+              <span id="diagPoseText" class="text-white font-bold">NONE</span>
+            </div>
+            <div class="p-3 rounded-xl bg-white/[0.03] border border-white/10">
+              <span class="text-[10px] text-slate-400 block">INDEX MODE</span>
+              <span id="diagIndexModeText" class="text-sky-300 font-bold">—</span>
+            </div>
+            <div class="p-3 rounded-xl bg-white/[0.03] border border-white/10">
+              <span class="text-[10px] text-slate-400 block">INDEX Z-DELTA</span>
+              <span id="diagZDeltaText" class="text-indigo-300 font-bold">0.000</span>
+            </div>
+            <div class="p-3 rounded-xl bg-white/[0.03] border border-white/10">
+              <span class="text-[10px] text-slate-400 block">PINCH RATIO</span>
+              <span id="diagPinchText" class="text-violet-300 font-bold">—</span>
+            </div>
+          </div>
+
+          <!-- 3D Finger Extension Bars -->
+          <div class="space-y-2 pt-3 border-t border-white/10">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">3D Finger Extension Scores</span>
+            <div id="diagFingerBarsList" class="space-y-2 text-xs font-mono">
+              <!-- Populated via JS -->
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- FLOATING DRAGGABLE & COLLAPSIBLE 1080P HD CAMERA PiP WIDGET           -->
+  <!-- ===================================================================== -->
+  <div
+    id="pipWidget"
+    class="fixed bottom-4 right-4 z-40 w-72 rounded-2xl bg-[#090d16]/94 backdrop-blur-2xl border border-cyan-500/35 shadow-2xl shadow-black/80 overflow-hidden select-none gpu-layer transition-[width] duration-200"
+  >
+    <!-- Draggable PiP Top Header -->
+    <div
+      id="pipDragBar"
+      class="px-3 py-1.5 bg-[#111827]/95 border-b border-white/10 flex items-center justify-between gap-1.5 cursor-move"
+      title="Drag to move 1080p camera widget"
+    >
+      <div class="flex items-center gap-1.5 min-w-0">
+        <span id="pipGestureEmoji" class="text-xs">📷</span>
+        <span id="pipGestureText" class="text-[11px] font-semibold text-slate-200 truncate">Standby</span>
+      </div>
+
+      <div class="flex items-center gap-1 shrink-0">
+        <span id="pipFpsBadge" class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-[10px] font-mono font-bold text-emerald-300">
+          Adaptive FPS
+        </span>
+        <span id="pipAiHzBadge" class="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-[10px] font-mono font-bold text-cyan-300">
+          AI 0Hz
+        </span>
+        <button
+          id="pipZoomBtn"
+          type="button"
+          class="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[10px] font-mono text-slate-300 transition cursor-pointer"
+          title="Toggle PiP Size"
+        >
+          1x
+        </button>
+        <button
+          id="pipCollapseBtn"
+          type="button"
+          class="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
+          title="Collapse / Expand Camera Preview"
+          aria-label="Collapse or Expand Camera Preview"
+        >
+          <svg id="pipChevronIcon" class="w-3.5 h-3.5 transition-transform duration-200" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- 16:9 1080p HD Video & 60 FPS Skeleton Viewport -->
+    <div id="pipViewport" class="relative w-full aspect-video bg-[#050811] overflow-hidden">
+      <video id="hdWebcamVideo" class="hidden" playsinline muted></video>
+      <canvas id="hdDisplayCanvas" width="960" height="540" class="w-full h-full block"></canvas>
+
+      <!-- Resolution & Dual-Pipeline Pill -->
+      <div class="absolute top-2 left-2 pointer-events-none flex items-center gap-1.5">
+        <span id="pipResBadge" class="px-2 py-0.5 rounded-md bg-[#090d16]/85 border border-white/15 text-[10px] font-mono font-bold text-cyan-200 backdrop-blur-md">
+          1080p HD • Adaptive FPS
+        </span>
+      </div>
+
+      <!-- Standby / Fallback Overlay -->
+      <div id="pipStandbyOverlay" class="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-gradient-to-b from-[#111827]/95 to-[#090d16]">
+        <span class="text-2xl mb-1">🎥</span>
+        <p id="pipStandbyTitle" class="text-xs font-bold text-white">1080p HD Dual-Pipeline Ready</p>
+        <p id="pipStandbySub" class="text-[10px] text-slate-400 mt-1 leading-snug">
+          Click "Enable 1080p Camera" or use the Quick Simulator pills &amp; touch/mouse controls.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- APPLICATION ENGINE JAVASCRIPT                                         -->
+  <!-- ===================================================================== -->
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. DEFAULT CALIBRATION & GLOBAL APPLICATION STATE
+      // =========================================================================
+      const DEFAULT_CONFIG = {
+        twoFingerSpeed: 1.0,
+        threeFingerMult: 3.5,
+        cursorStabilization: 0.75,
+        magnetRadius: 30,
+        pinchRatioThreshold: 0.44,
+        pointingZThreshold: 0.035,
+        holdThresholdMs: 320,
+        enabledGestures: {
+          OPEN_PALM: true,
+          FIST: true,
+          TWO_FINGERS: true,
+          THREE_FINGERS: true,
+          POINT_CURSOR: true,
+          INDEX_FLICK: true,
+        },
+      };
+
+      const state = {
+        activeTab: 'playground',
+        webcamActive: false,
+        webcamStarting: false,
+        isInferencing: false, // Strict non-blocking mutex for offscreen AI inference
+        pipCollapsed: false,
+        pipExpanded: false,
+
+        config: JSON.parse(JSON.stringify(DEFAULT_CONFIG)),
+
+        // Stage A: Carousel Piece Index (0 = Left, 1 = Center, 2 = Right)
+        activePieceIndex: 1,
+        spatialCursor: { x: 0.5, y: 0.5, pulse: 0 },
+        reactorEnergy: 0.35,
+
+        // Stage D: Inertial Vertical Scroll Physics
+        scrollVelY: 0,
+        scrollModeLabel: 'Standby',
+
+        // Stage C: Dual Media Hub State
+        musicPlaying: false,
+        videoPlaying: false,
+        lastPlayingSet: { music: false, video: false },
+        musicTrackIndex: 0,
+        musicElapsedSec: 24,
+        videoSceneIndex: 0,
+        videoElapsedSec: 36,
+
+        // Stage B: Multi-Tap, Magnetic Nodes & Hold Arena
+        totalTaps: 0,
+        comboCount: 0,
+        lastTapTime: 0,
+        multiTapWindowMs: 450,
+        totalNodeHits: 0,
+        holdChargedCount: 0,
+        isChargingHold: false,
+        holdStartTime: 0,
+        sliderPercent: 50,
+
+        // Gesture State Machine
+        stablePose: 'NONE',
+        candidatePose: 'NONE',
+        candidateFrames: 0,
+        poseEnterTime: 0,
+        poseActionFired: false,
+        swipeAnchorX: null,
+        lastVertY: null,
+        lastVertTime: 0,
+        lastStandingIndexX: null,
+        lastStandingIndexTime: 0,
+        fingerExtensionState: { index: false, middle: false, ring: false, pinky: false },
+        indexPointingAtCamera: false,
+
+        cooldowns: {
+          carousel: 0,
+          indexFlick: 0,
+          fistPause: 0,
+          palmResume: 0,
+        },
+
+        // 3-Stage Smart Stabilized Air Cursor State
+        cursor: {
+          visible: false,
+          x: window.innerWidth * 0.5,
+          y: window.innerHeight * 0.5,
+          rawX: window.innerWidth * 0.5,
+          rawY: window.innerHeight * 0.5,
+          frozenX: 0,
+          frozenY: 0,
+          freezeUntil: 0,
+          isPinched: false,
+          pinchStartTime: 0,
+          isHolding: false,
+          downElement: null,
+          magnetTarget: null,
+          magnetLabel: '',
+        },
+
+        // Telemetry Metrics
+        telemetry: {
+          renderFps: 60,
+          aiHz: 0,
+          aiLatencyMs: 0,
+          resolutionLabel: '1080p HD',
+          indexMode: '—',
+          indexZDelta: 0,
+          pinchRatio: 0,
+          fingerScores: { thumb: 0, index: 0, middle: 0, ring: 0, pinky: 0 },
+        },
+      };
+
+      const domCache = {
+        hudEmoji: '',
+        hudText: '',
+        hudTag: '',
+        pipEmoji: '',
+        pipText: '',
+        pipFps: '',
+        pipAiHz: '',
+      };
+
+      // =========================================================================
+      // 2. CONTENT DATASETS (MUSIC, VIDEO SCENES, HARMONIC PADS, FEED)
+      // =========================================================================
+      const MUSIC_TRACKS = [
+        { title: 'Aether Drift', bpm: 108, duration: 120, emoji: '🎹', notes: [220.0, 261.63, 329.63, 392.0, 493.88] },
+        { title: 'Neon Substrata', bpm: 96, duration: 150, emoji: '🌌', notes: [196.0, 246.94, 293.66, 369.99, 440.0] },
+        { title: '60Hz Horizon', bpm: 124, duration: 135, emoji: '⚡', notes: [174.61, 220.0, 261.63, 329.63, 392.0] },
+        { title: 'Obsidian Nocturne', bpm: 86, duration: 180, emoji: '🔮', notes: [164.81, 196.0, 246.94, 293.66, 329.63] },
+      ];
+
+      const VIDEO_SCENES = [
+        { title: 'Scene 1: Orbital Prism Tunnel', colors: ['#22d3ee', '#6366f1', '#050811'] },
+        { title: 'Scene 2: Harmonic Sine Matrix', colors: ['#34d399', '#0284c7', '#050811'] },
+        { title: 'Scene 3: Solar Corona Pulse', colors: ['#f59e0b', '#ec4899', '#050811'] },
+        { title: 'Scene 4: Quantum Vector Grid', colors: ['#a855f7', '#38bdf8', '#050811'] },
+      ];
+
+      const HARMONIC_PADS = [
+        { label: 'C4 Root', freq: 261.63 },
+        { label: 'E4 Third', freq: 329.63 },
+        { label: 'G4 Fifth', freq: 392.0 },
+        { label: 'B4 Maj7', freq: 493.88 },
+        { label: 'D5 Ninth', freq: 587.33 },
+        { label: 'A4 Sixth', freq: 440.0 },
+      ];
+
+      const FEED_CARDS = [
+        { badge: 'DUAL PIPELINE', title: 'HD Display + Aspect-Preserving Offscreen AI Inference', desc: 'Your PiP preview renders high-definition frames at the display refresh rate while MediaPipe Hands runs asynchronously on a lightweight, aspect-preserving offscreen canvas with a 320px maximum side—eliminating pixel-read bottlenecks and keeping visual motion aligned with the browser render loop.' },
+        { badge: 'VELOCITY PREDICTION', title: 'Per-Frame Landmark Interpolation Between AI Frames', desc: 'Between consecutive AI detections, the render loop extrapolates and eases each of the 21 hand landmarks using velocity vectors so skeleton motion and cursor tracking never drop to 13–20 FPS.' },
+        { badge: 'SMART CURSOR', title: '3-Stage Stabilization + 150ms Click-Start Freeze', desc: 'An adaptive deadzone removes 100% of micro-tremor, 30px magnetic snap locks onto interactive buttons, and a 150ms coordinate freeze on pinch-start ensures pinching never pulls the cursor off target.' },
+        { badge: '3D INDEX SEPARATION', title: 'Pointing at Camera vs. Standing Index Quick Flick', desc: 'Pointing toward the camera (lm[8].z < lm[5].z - 0.035) activates the Smart Air Cursor, whereas holding your index finger standing vertically upright and flicking left/right skips or re-tracks media.' },
+        { badge: '✌️ vs 🤟 SPEEDS', title: '2-Finger Controlled Swipe vs. 3-Finger Fast Flick', desc: 'Two fingers (open V or closed together) move 1 piece at a time or scroll 1:1. Extending three fingers (Index + Middle + Ring) unlocks a 3.5x high-velocity flick across pieces and feeds.' },
+        { badge: '✊ & 🖐️ MEDIA', title: 'Closed Fist Smart Pause & Open Palm Universal Resume', desc: 'Closed Fist pauses whichever players are active (Music, Video, or BOTH simultaneously) and remembers lastPlayingSet; Open Palm restores that exact active set.' },
+      ];
+
+      // =========================================================================
+      // 3. DOM ELEMENT REFERENCES
+      // =========================================================================
+      const el = {
+        tabPlaygroundBtn: document.getElementById('tabPlaygroundBtn'),
+        tabSettingsBtn: document.getElementById('tabSettingsBtn'),
+        viewPlayground: document.getElementById('viewPlayground'),
+        viewSettings: document.getElementById('viewSettings'),
+        webcamToggleBtn: document.getElementById('webcamToggleBtn'),
+        webcamBtnDot: document.getElementById('webcamBtnDot'),
+        webcamBtnLabel: document.getElementById('webcamBtnLabel'),
+        hudEmoji: document.getElementById('hudEmoji'),
+        hudStatusText: document.getElementById('hudStatusText'),
+        hudStateTag: document.getElementById('hudStateTag'),
+        quickSimBar: document.getElementById('quickSimBar'),
+
+        // Air Cursor
+        airCursor: document.getElementById('airCursor'),
+        airCursorRing: document.getElementById('airCursorRing'),
+        airCursorDot: document.getElementById('airCursorDot'),
+        airCursorBadge: document.getElementById('airCursorBadge'),
+
+        // Stage A: Carousel
+        fingerModeBadge: document.getElementById('fingerModeBadge'),
+        carouselChargeLabel: document.getElementById('carouselChargeLabel'),
+        carouselChargeFill: document.getElementById('carouselChargeFill'),
+        carouselViewport: document.getElementById('carouselViewport'),
+        carouselTrack: document.getElementById('carouselTrack'),
+        flickStreakOverlay: document.getElementById('flickStreakOverlay'),
+        spatialCanvas: document.getElementById('spatialCanvas'),
+        spatialCoordPill: document.getElementById('spatialCoordPill'),
+        spawnSpatialPulseBtn: document.getElementById('spawnSpatialPulseBtn'),
+        reactorCanvas: document.getElementById('reactorCanvas'),
+        reactorBoostBtn: document.getElementById('reactorBoostBtn'),
+        reactorStateBadge: document.getElementById('reactorStateBadge'),
+        harmonicPadGrid: document.getElementById('harmonicPadGrid'),
+
+        // Stage B: Cursor Arena
+        magnetStatusBadge: document.getElementById('magnetStatusBadge'),
+        resetArenaBtn: document.getElementById('resetArenaBtn'),
+        multiTapArenaPad: document.getElementById('multiTapArenaPad'),
+        comboBadge: document.getElementById('comboBadge'),
+        comboText: document.getElementById('comboText'),
+        totalTapsReadout: document.getElementById('totalTapsReadout'),
+        tapSpeedReadout: document.getElementById('tapSpeedReadout'),
+        comboDecayBar: document.getElementById('comboDecayBar'),
+        nodeHitsReadout: document.getElementById('nodeHitsReadout'),
+        arenaSliderTrack: document.getElementById('arenaSliderTrack'),
+        arenaSliderFill: document.getElementById('arenaSliderFill'),
+        arenaSliderThumb: document.getElementById('arenaSliderThumb'),
+        arenaSliderVal: document.getElementById('arenaSliderVal'),
+        holdChargePadBtn: document.getElementById('holdChargePadBtn'),
+        holdChargeBar: document.getElementById('holdChargeBar'),
+        holdChargeLabel: document.getElementById('holdChargeLabel'),
+        holdChargeCount: document.getElementById('holdChargeCount'),
+
+        // Stage C: Dual Media Hub
+        mediaMemoryPill: document.getElementById('mediaMemoryPill'),
+        playBothMediaBtn: document.getElementById('playBothMediaBtn'),
+        playMusicOnlyBtn: document.getElementById('playMusicOnlyBtn'),
+        playVideoOnlyBtn: document.getElementById('playVideoOnlyBtn'),
+        fistPauseSimBtn: document.getElementById('fistPauseSimBtn'),
+        palmResumeSimBtn: document.getElementById('palmResumeSimBtn'),
+        musicDeckCard: document.getElementById('musicDeckCard'),
+        musicCoverEmoji: document.getElementById('musicCoverEmoji'),
+        musicStateBadge: document.getElementById('musicStateBadge'),
+        musicTitleText: document.getElementById('musicTitleText'),
+        musicSubtitleText: document.getElementById('musicSubtitleText'),
+        musicPlayToggleBtn: document.getElementById('musicPlayToggleBtn'),
+        musicPlayIcon: document.getElementById('musicPlayIcon'),
+        musicEqualizer: document.getElementById('musicEqualizer'),
+        musicScrubberBar: document.getElementById('musicScrubberBar'),
+        musicScrubberFill: document.getElementById('musicScrubberFill'),
+        musicTimeCur: document.getElementById('musicTimeCur'),
+        musicTimeMax: document.getElementById('musicTimeMax'),
+        musicPrevTrackBtn: document.getElementById('musicPrevTrackBtn'),
+        musicNextTrackBtn: document.getElementById('musicNextTrackBtn'),
+        musicTrackSelector: document.getElementById('musicTrackSelector'),
+        videoDeckCard: document.getElementById('videoDeckCard'),
+        videoStateBadge: document.getElementById('videoStateBadge'),
+        videoTitleText: document.getElementById('videoTitleText'),
+        videoSubtitleText: document.getElementById('videoSubtitleText'),
+        videoPlayToggleBtn: document.getElementById('videoPlayToggleBtn'),
+        videoPlayIcon: document.getElementById('videoPlayIcon'),
+        storyboardCanvas: document.getElementById('storyboardCanvas'),
+        videoPauseCurtain: document.getElementById('videoPauseCurtain'),
+        videoScrubberBar: document.getElementById('videoScrubberBar'),
+        videoScrubberFill: document.getElementById('videoScrubberFill'),
+        videoTimeCur: document.getElementById('videoTimeCur'),
+        videoTimeMax: document.getElementById('videoTimeMax'),
+        videoPrevSceneBtn: document.getElementById('videoPrevSceneBtn'),
+        videoNextSceneBtn: document.getElementById('videoNextSceneBtn'),
+        videoSceneCountText: document.getElementById('videoSceneCountText'),
+
+        // Stage D: Vertical Feed
+        scrollModeBadge: document.getElementById('scrollModeBadge'),
+        scrollVelocityBadge: document.getElementById('scrollVelocityBadge'),
+        scrollProgressBadge: document.getElementById('scrollProgressBadge'),
+        feedScrollTopBtn: document.getElementById('feedScrollTopBtn'),
+        feedScrollProgressBar: document.getElementById('feedScrollProgressBar'),
+        verticalFeedList: document.getElementById('verticalFeedList'),
+
+        // Tab 2: Settings
+        resetFactorySettingsBtn: document.getElementById('resetFactorySettingsBtn'),
+        cfgTwoFingerSpeed: document.getElementById('cfgTwoFingerSpeed'),
+        cfgTwoFingerSpeedVal: document.getElementById('cfgTwoFingerSpeedVal'),
+        cfgThreeFingerMult: document.getElementById('cfgThreeFingerMult'),
+        cfgThreeFingerMultVal: document.getElementById('cfgThreeFingerMultVal'),
+        cfgCursorStabilization: document.getElementById('cfgCursorStabilization'),
+        cfgCursorStabilizationVal: document.getElementById('cfgCursorStabilizationVal'),
+        cfgMagnetRadius: document.getElementById('cfgMagnetRadius'),
+        cfgMagnetRadiusVal: document.getElementById('cfgMagnetRadiusVal'),
+        cfgPinchRatio: document.getElementById('cfgPinchRatio'),
+        cfgPinchRatioVal: document.getElementById('cfgPinchRatioVal'),
+        cfgPointingZ: document.getElementById('cfgPointingZ'),
+        cfgPointingZVal: document.getElementById('cfgPointingZVal'),
+        settingsGestureToggles: document.getElementById('settingsGestureToggles'),
+        diagRenderFpsPill: document.getElementById('diagRenderFpsPill'),
+        diagResText: document.getElementById('diagResText'),
+        diagAiRateText: document.getElementById('diagAiRateText'),
+        diagPoseText: document.getElementById('diagPoseText'),
+        diagIndexModeText: document.getElementById('diagIndexModeText'),
+        diagZDeltaText: document.getElementById('diagZDeltaText'),
+        diagPinchText: document.getElementById('diagPinchText'),
+        diagFingerBarsList: document.getElementById('diagFingerBarsList'),
+
+        // PiP Camera Widget
+        pipWidget: document.getElementById('pipWidget'),
+        pipDragBar: document.getElementById('pipDragBar'),
+        pipGestureEmoji: document.getElementById('pipGestureEmoji'),
+        pipGestureText: document.getElementById('pipGestureText'),
+        pipFpsBadge: document.getElementById('pipFpsBadge'),
+        pipAiHzBadge: document.getElementById('pipAiHzBadge'),
+        pipZoomBtn: document.getElementById('pipZoomBtn'),
+        pipCollapseBtn: document.getElementById('pipCollapseBtn'),
+        pipChevronIcon: document.getElementById('pipChevronIcon'),
+        pipViewport: document.getElementById('pipViewport'),
+        hdWebcamVideo: document.getElementById('hdWebcamVideo'),
+        hdDisplayCanvas: document.getElementById('hdDisplayCanvas'),
+        pipResBadge: document.getElementById('pipResBadge'),
+        pipStandbyOverlay: document.getElementById('pipStandbyOverlay'),
+        pipStandbyTitle: document.getElementById('pipStandbyTitle'),
+        pipStandbySub: document.getElementById('pipStandbySub'),
+      };
+
+      // =========================================================================
+      // 4. HUD, CONFIRMATION RING & POLYPHONIC WEB AUDIO SYNTHESIZER
+      // =========================================================================
+      let hudResetTimer = null;
+
+      function updateHud(emoji, text, tag, autoResetMs = 0) {
+        if (domCache.hudEmoji !== emoji) {
+          el.hudEmoji.textContent = emoji;
+          domCache.hudEmoji = emoji;
+        }
+        if (domCache.hudText !== text) {
+          el.hudStatusText.textContent = text;
+          domCache.hudText = text;
+        }
+        if (domCache.hudTag !== tag) {
+          el.hudStateTag.textContent = tag;
+          domCache.hudTag = tag;
+        }
+        if (autoResetMs > 0) {
+          clearTimeout(hudResetTimer);
+          hudResetTimer = setTimeout(() => {
+            updateHud('✨', 'Ready — Show a Hand Pose or Click Any Simulator Pill', 'READY', 0);
+          }, autoResetMs);
+        }
+      }
+
+      function pulsePipConfirmationRing() {
+        el.pipWidget.classList.remove('pip-confirm-ring');
+        void el.pipWidget.offsetWidth;
+        el.pipWidget.classList.add('pip-confirm-ring');
+      }
+
+      const synthAudio = {
+        ctx: null,
+        master: null,
+        timer: null,
+        step: 0,
+
+        ensure() {
+          if (!this.ctx) {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return false;
+            this.ctx = new Ctx();
+            this.master = this.ctx.createGain();
+            this.master.gain.value = 0.16;
+            this.master.connect(this.ctx.destination);
+          }
+          if (this.ctx.state === 'suspended') {
+            this.ctx.resume().catch(() => {});
+          }
+          return true;
+        },
+
+        playChord(freqs = [261.63, 329.63, 392.0], duration = 0.45) {
+          try {
+            if (!this.ensure()) return;
+            const now = this.ctx.currentTime;
+            freqs.forEach((f, idx) => {
+              const osc = this.ctx.createOscillator();
+              const filter = this.ctx.createBiquadFilter();
+              const env = this.ctx.createGain();
+              osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
+              osc.frequency.setValueAtTime(f, now);
+              filter.type = 'lowpass';
+              filter.frequency.setValueAtTime(1100, now);
+
+              env.gain.setValueAtTime(0.001, now);
+              env.gain.linearRampToValueAtTime(0.11 / Math.sqrt(freqs.length), now + 0.03);
+              env.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+              osc.connect(filter);
+              filter.connect(env);
+              env.connect(this.master);
+              osc.start(now);
+              osc.stop(now + duration + 0.02);
+            });
+          } catch (e) {}
+        },
+
+        blip(f1 = 523.25, f2 = 659.25) {
+          try {
+            if (!this.ensure()) return;
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const g = this.ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(f1, now);
+            osc.frequency.exponentialRampToValueAtTime(f2, now + 0.11);
+            g.gain.setValueAtTime(0.09, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+            osc.connect(g);
+            g.connect(this.master);
+            osc.start(now);
+            osc.stop(now + 0.14);
+          } catch (e) {}
+        },
+
+        startLoop() {
+          this.stopLoop();
+          if (!state.musicPlaying || !this.ensure()) return;
+          const track = MUSIC_TRACKS[state.musicTrackIndex];
+          const beatMs = Math.round((60 / track.bpm) * 1000);
+
+          const tick = () => {
+            if (!state.musicPlaying) return;
+            const cur = MUSIC_TRACKS[state.musicTrackIndex];
+            const root = cur.notes[this.step % cur.notes.length];
+            const fifth = cur.notes[(this.step + 2) % cur.notes.length];
+            this.step++;
+            this.playChord([root, fifth], 0.55);
+          };
+
+          tick();
+          this.timer = setInterval(tick, beatMs);
+        },
+
+        stopLoop() {
+          if (this.timer) {
+            clearInterval(this.timer);
+            this.timer = null;
+          }
+        },
+      };
+
+      // =========================================================================
+      // 5. TOP-LEVEL TAB SWITCHER
+      // =========================================================================
+      function switchTab(tab) {
+        state.activeTab = tab;
+        if (tab === 'playground') {
+          el.viewPlayground.classList.remove('hidden');
+          el.viewSettings.classList.add('hidden');
+          el.tabPlaygroundBtn.className =
+            'flex-1 lg:flex-initial px-4 py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-gradient-to-r from-cyan-500/25 to-indigo-500/25 text-white border border-cyan-400/40 shadow-sm transition cursor-pointer';
+          el.tabSettingsBtn.className =
+            'flex-1 lg:flex-initial px-4 py-1.5 rounded-xl text-xs sm:text-sm font-medium text-slate-400 hover:text-white border border-transparent transition cursor-pointer';
+        } else {
+          el.viewPlayground.classList.add('hidden');
+          el.viewSettings.classList.remove('hidden');
+          el.tabSettingsBtn.className =
+            'flex-1 lg:flex-initial px-4 py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-gradient-to-r from-cyan-500/25 to-indigo-500/25 text-white border border-cyan-400/40 shadow-sm transition cursor-pointer';
+          el.tabPlaygroundBtn.className =
+            'flex-1 lg:flex-initial px-4 py-1.5 rounded-xl text-xs sm:text-sm font-medium text-slate-400 hover:text-white border border-transparent transition cursor-pointer';
+        }
+      }
+
+      // =========================================================================
+      // 6. STAGE A: PIECE CAROUSEL (✌️ 2F NORMAL SWIPE vs 🤟 3F FAST FLICK)
+      // =========================================================================
+      const PIECE_TITLES = ['Left: Spatial Canvas', 'Center: Gesture Reactor', 'Right: Telemetry & Audio'];
+
+      function setCarouselPiece(index, { fastFlick = false, source = 'Tab' } = {}) {
+        const clamped = Math.max(0, Math.min(2, index));
+        state.activePieceIndex = clamped;
+
+        if (fastFlick) {
+          // Snappy spring transition + motion streak overlay
+          el.carouselTrack.style.transition = 'transform 220ms cubic-bezier(0.16, 1, 0.3, 1)';
+          el.flickStreakOverlay.classList.remove('hidden', 'animate-flick-streak');
+          void el.flickStreakOverlay.offsetWidth;
+          el.flickStreakOverlay.classList.add('animate-flick-streak');
+          setTimeout(() => el.flickStreakOverlay.classList.add('hidden'), 500);
+          state.reactorEnergy = 1.0;
+          synthAudio.blip(587.33, 880.0);
+        } else {
+          // Controlled smooth 1-step transition
+          el.carouselTrack.style.transition = 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)';
+          state.reactorEnergy = Math.min(1, state.reactorEnergy + 0.35);
+          synthAudio.blip(440.0, 587.33);
+        }
+
+        const translatePct = -(clamped * (100 / 3));
+        el.carouselTrack.style.transform = `translate3d(${translatePct}%, 0, 0)`;
+
+        document.querySelectorAll('.piece-tab-btn').forEach((btn) => {
+          const idx = Number(btn.dataset.piece);
+          if (idx === clamped) {
+            btn.className =
+              'piece-tab-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-cyan-500/20 text-white border border-cyan-400/40 transition cursor-pointer';
+          } else {
+            btn.className =
+              'piece-tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-white border border-transparent transition cursor-pointer';
+          }
+        });
+
+        pulsePipConfirmationRing();
+        updateHud(
+          fastFlick ? '🤟' : '✌️',
+          `${source} → ${PIECE_TITLES[clamped]}`,
+          fastFlick ? '3F FAST FLICK' : '2F SWIPE',
+          1400
+        );
+      }
+
+      function navigateCarousel(direction, fastFlick = false, source = '✌️ 2-Finger Swipe') {
+        UniBridge.emit((fastFlick ? 'THREE_FLICK_' : 'TWO_SWIPE_') + (direction > 0 ? 'NEXT' : 'PREV'));
+        if (fastFlick) {
+          // 3-Finger Fast Flick jumps swiftly across ends (Left <-> Right)
+          const target = direction > 0 ? (state.activePieceIndex === 2 ? 0 : 2) : (state.activePieceIndex === 0 ? 2 : 0);
+          setCarouselPiece(target, { fastFlick: true, source });
+        } else {
+          // 2-Finger Normal Swipe moves smoothly 1 piece at a time
+          const next = (state.activePieceIndex + direction + 3) % 3;
+          setCarouselPiece(next, { fastFlick: false, source });
+        }
+      }
+
+      function updateCarouselChargeBar(charge, modeText = 'Ready') {
+        const c = Math.max(-1, Math.min(1, charge));
+        const pct = Math.abs(c) * 50;
+        const left = c >= 0 ? 50 : 50 - pct;
+        el.carouselChargeFill.style.width = `${pct}%`;
+        el.carouselChargeFill.style.marginLeft = `${left}%`;
+        el.carouselChargeLabel.textContent = `Charge: ${Math.round(Math.abs(c) * 100)}% • ${modeText}`;
+      }
+
+      function initHarmonicPads() {
+        el.harmonicPadGrid.innerHTML = '';
+        HARMONIC_PADS.forEach((pad) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.dataset.magnet = 'true';
+          btn.dataset.magnetLabel = pad.label;
+          btn.className =
+            'h-24 rounded-2xl bg-[#111827] hover:bg-violet-500/20 border border-white/10 hover:border-violet-400/50 p-3 flex flex-col items-center justify-center gap-1 transition active:scale-95 cursor-pointer';
+          btn.innerHTML = `
+            <span class="text-lg">🎵</span>
+            <span class="text-xs font-bold text-white">${pad.label}</span>
+            <span class="text-[10px] font-mono text-slate-400">${Math.round(pad.freq)} Hz</span>
+          `;
+          btn.addEventListener('click', () => {
+            synthAudio.playChord([pad.freq, pad.freq * 1.25], 0.55);
+            state.reactorEnergy = 0.95;
+            updateHud('🎵', `Harmonic Pad Triggered: ${pad.label} (${Math.round(pad.freq)} Hz)`, 'SYNTH PAD', 1100);
+          });
+          el.harmonicPadGrid.appendChild(btn);
+        });
+      }
+
+      // Refresh-Rate-Aware Renderers for Stage A Canvases (Spatial Canvas + Gesture Reactor)
+      let stageAnimTime = 0;
+      function renderStageACanvases(frameDt = 1 / 60) {
+        stageAnimTime += frameDt * 1.5;
+
+        // 1. Spatial Constellation Canvas (Left Piece)
+        if (state.activePieceIndex === 0) {
+          const c = el.spatialCanvas;
+          const ctx = c.getContext('2d');
+          const w = c.width;
+          const h = c.height;
+          ctx.fillStyle = '#070a12';
+          ctx.fillRect(0, 0, w, h);
+
+          const mx = state.spatialCursor.x * w;
+          const my = state.spatialCursor.y * h;
+          state.spatialCursor.pulse *= Math.pow(0.93, frameDt * 60);
+
+          const cols = 10;
+          const rows = 6;
+          for (let r = 0; r < rows; r++) {
+            for (let col = 0; col < cols; col++) {
+              const bx = ((col + 0.5) / cols) * w;
+              const by = ((r + 0.5) / rows) * h;
+              const dx = bx - mx;
+              const dy = by - my;
+              const d = Math.hypot(dx, dy) + 1;
+              const push = Math.max(0, (120 - d) / 120) * 24;
+              const px = bx + (dx / d) * push + Math.sin(stageAnimTime + r) * 3;
+              const py = by + (dy / d) * push + Math.cos(stageAnimTime + col) * 3;
+
+              ctx.beginPath();
+              ctx.arc(px, py, 3 + (push / 24) * 3, 0, Math.PI * 2);
+              ctx.fillStyle = push > 4 ? '#22d3ee' : 'rgba(99, 102, 241, 0.55)';
+              ctx.fill();
+            }
+          }
+
+          if (state.spatialCursor.pulse > 0.03) {
+            ctx.beginPath();
+            ctx.arc(mx, my, (1 - state.spatialCursor.pulse) * 140 + 10, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(34, 211, 238, ${state.spatialCursor.pulse})`;
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+          }
+        }
+
+        // 2. Kinetic Gesture Reactor (Center Piece)
+        if (state.activePieceIndex === 1) {
+          const c = el.reactorCanvas;
+          const ctx = c.getContext('2d');
+          const w = c.width;
+          const h = c.height;
+          ctx.fillStyle = '#070a12';
+          ctx.fillRect(0, 0, w, h);
+
+          state.reactorEnergy = Math.max(0.25, state.reactorEnergy * Math.pow(0.975, frameDt * 60));
+          const cx = w / 2;
+          const cy = h / 2;
+
+          for (let ring = 0; ring < 5; ring++) {
+            const r = 28 + ring * 22 + Math.sin(stageAnimTime * 2 + ring) * 8 * state.reactorEnergy;
+            ctx.beginPath();
+            ctx.arc(cx, cy, r, 0, Math.PI * 2);
+            ctx.strokeStyle = ring % 2 === 0 ? 'rgba(34, 211, 238, 0.55)' : 'rgba(139, 92, 246, 0.5)';
+            ctx.lineWidth = 2 + state.reactorEnergy * 1.5;
+            ctx.stroke();
+          }
+
+          ctx.beginPath();
+          ctx.arc(cx, cy, 18 + state.reactorEnergy * 10, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(99, 102, 241, 0.35)';
+          ctx.fill();
+        }
+      }
+
+      // =========================================================================
+      // 7. STAGE B: AIR CURSOR MULTI-TAP, MAGNETIC NODES & SLIDER
+      // =========================================================================
+      function spawnArenaRipple(clientX, clientY) {
+        const rect = el.multiTapArenaPad.getBoundingClientRect();
+        const x = clientX !== null && clientX !== undefined ? clientX - rect.left : rect.width / 2;
+        const y = clientY !== null && clientY !== undefined ? clientY - rect.top : rect.height / 2;
+        const ripple = document.createElement('span');
+        ripple.className =
+          'absolute w-14 h-14 rounded-full border-2 border-violet-400 bg-violet-400/20 pointer-events-none animate-tap-ripple';
+        ripple.style.left = `${x}px`;
+        ripple.style.top = `${y}px`;
+        el.multiTapArenaPad.appendChild(ripple);
+        setTimeout(() => ripple.remove(), 580);
+      }
+
+      function handleArenaMultiTap(clientX = null, clientY = null) {
+        const now = performance.now();
+        const dt = state.lastTapTime > 0 ? Math.round(now - state.lastTapTime) : null;
+
+        if (dt !== null && dt <= state.multiTapWindowMs) {
+          state.comboCount += 1;
+        } else {
+          state.comboCount = 1;
+        }
+        state.lastTapTime = now;
+        state.totalTaps += 1;
+
+        let label = '1x Single Tap';
+        if (state.comboCount === 2) label = '2x Double-Tap! ⚡';
+        else if (state.comboCount === 3) label = '3x Triple-Tap! 🔥';
+        else if (state.comboCount >= 4) label = `${state.comboCount}x Ultra Multi-Tap! 🚀`;
+
+        el.comboText.textContent = label;
+        el.totalTapsReadout.innerHTML = `${state.totalTaps} <span class="text-base font-semibold text-slate-400">Taps</span>`;
+        el.tapSpeedReadout.textContent = `Interval: ${dt !== null ? dt + ' ms' : 'First Tap'} • Zero-Cooldown Pinch Release`;
+
+        el.comboBadge.classList.remove('animate-combo-pop');
+        void el.comboBadge.offsetWidth;
+        el.comboBadge.classList.add('animate-combo-pop');
+
+        spawnArenaRipple(clientX, clientY);
+        synthAudio.blip(440 + Math.min(440, state.comboCount * 85), 660 + Math.min(440, state.comboCount * 105));
+        updateHud('🎯', `Multi-Tap Arena → ${label}`, `${state.comboCount}X TAP`, 1200);
+      }
+
+      function updateArenaSlider(clientX) {
+        const rect = el.arenaSliderTrack.getBoundingClientRect();
+        const pct = Math.round(Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100)));
+        state.sliderPercent = pct;
+        el.arenaSliderFill.style.width = `${pct}%`;
+        el.arenaSliderThumb.style.left = `${pct}%`;
+        el.arenaSliderVal.textContent = `${pct}%`;
+      }
+
+      // =========================================================================
+      // 8. STAGE C: DUAL MEDIA HUB (✊ FIST PAUSE / 🖐️ PALM RESUME / ☝️ SKIP)
+      // =========================================================================
+      function formatMMSS(sec) {
+        const m = Math.floor(sec / 60);
+        const s = Math.floor(sec % 60);
+        return `${m}:${s < 10 ? '0' : ''}${s}`;
+      }
+
+      function initMusicEqualizerBars() {
+        el.musicEqualizer.innerHTML = '';
+        for (let i = 0; i < 24; i++) {
+          const bar = document.createElement('div');
+          bar.className = 'flex-1 rounded-full bg-gradient-to-t from-cyan-500 to-indigo-400 transition-all duration-100';
+          bar.style.height = '16%';
+          el.musicEqualizer.appendChild(bar);
+        }
+      }
+
+      function renderDualMediaUI() {
+        const track = MUSIC_TRACKS[state.musicTrackIndex];
+        el.musicCoverEmoji.textContent = track.emoji;
+        el.musicTitleText.textContent = track.title;
+        el.musicSubtitleText.textContent = `Polyphonic Web Audio Synth • ${track.bpm} BPM`;
+        el.musicTimeCur.textContent = formatMMSS(state.musicElapsedSec);
+        el.musicTimeMax.textContent = formatMMSS(track.duration);
+        el.musicScrubberFill.style.width = `${Math.min(100, (state.musicElapsedSec / track.duration) * 100)}%`;
+
+        if (state.musicPlaying) {
+          el.musicStateBadge.textContent = 'PLAYING';
+          el.musicStateBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/35';
+          el.musicPlayIcon.textContent = '⏸';
+          el.musicDeckCard.classList.add('border-cyan-400/40');
+        } else {
+          el.musicStateBadge.textContent = 'PAUSED';
+          el.musicStateBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-400/30';
+          el.musicPlayIcon.textContent = '▶';
+          el.musicDeckCard.classList.remove('border-cyan-400/40');
+        }
+
+        el.musicTrackSelector.innerHTML = '';
+        MUSIC_TRACKS.forEach((t, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = `${idx + 1}`;
+          btn.title = t.title;
+          btn.className = `w-6 h-6 rounded-md text-[11px] font-mono font-bold transition cursor-pointer ${
+            idx === state.musicTrackIndex
+              ? 'bg-cyan-500/30 text-cyan-200 border border-cyan-400/50'
+              : 'bg-white/5 text-slate-400 hover:text-white'
+          }`;
+          btn.addEventListener('click', () => {
+            state.musicTrackIndex = idx;
+            state.musicElapsedSec = 0;
+            renderDualMediaUI();
+            if (state.musicPlaying) synthAudio.startLoop();
+          });
+          el.musicTrackSelector.appendChild(btn);
+        });
+
+        const scene = VIDEO_SCENES[state.videoSceneIndex];
+        el.videoTitleText.textContent = scene.title;
+        el.videoSceneCountText.textContent = `Scene ${state.videoSceneIndex + 1} / ${VIDEO_SCENES.length}`;
+        el.videoTimeCur.textContent = formatMMSS(state.videoElapsedSec);
+        el.videoScrubberFill.style.width = `${Math.min(100, (state.videoElapsedSec / 120) * 100)}%`;
+
+        if (state.videoPlaying) {
+          el.videoStateBadge.textContent = 'LIVE';
+          el.videoStateBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/35';
+          el.videoPlayIcon.textContent = '⏸';
+          el.videoPauseCurtain.classList.add('hidden');
+          el.videoDeckCard.classList.add('border-indigo-400/40');
+        } else {
+          el.videoStateBadge.textContent = 'PAUSED';
+          el.videoStateBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-400/30';
+          el.videoPlayIcon.textContent = '▶';
+          el.videoPauseCurtain.classList.remove('hidden');
+          el.videoDeckCard.classList.remove('border-indigo-400/40');
+        }
+
+        const mem = [];
+        if (state.lastPlayingSet.music) mem.push('Music');
+        if (state.lastPlayingSet.video) mem.push('Video');
+        el.mediaMemoryPill.textContent = `lastPlayingSet: ${mem.length ? mem.join(' + ') : 'None'}`;
+      }
+
+      function setDualMediaState({ music, video }, hudMsg = null) {
+        if (typeof music === 'boolean') {
+          state.musicPlaying = music;
+          if (music) synthAudio.startLoop();
+          else synthAudio.stopLoop();
+        }
+        if (typeof video === 'boolean') {
+          state.videoPlaying = video;
+        }
+        if (state.musicPlaying || state.videoPlaying) {
+          state.lastPlayingSet = { music: state.musicPlaying, video: state.videoPlaying };
+        }
+        renderDualMediaUI();
+        if (hudMsg) updateHud(hudMsg.emoji, hudMsg.text, hudMsg.tag, 1500);
+      }
+
+      // ✊ Closed Fist -> Pause Active Media (Music, Video, or BOTH)
+      function executeFistPause(source = '✊ Closed Fist') {
+        UniBridge.emit('FIST');
+        const wasMusic = state.musicPlaying;
+        const wasVideo = state.videoPlaying;
+
+        if (!wasMusic && !wasVideo) {
+          synthAudio.blip(320, 250);
+          updateHud('✊', `${source} → Media Already Paused`, 'ALL PAUSED', 1300);
+          return;
+        }
+
+        state.lastPlayingSet = { music: wasMusic, video: wasVideo };
+        state.musicPlaying = false;
+        state.videoPlaying = false;
+        synthAudio.stopLoop();
+        synthAudio.blip(440, 293.66);
+        renderDualMediaUI();
+        pulsePipConfirmationRing();
+
+        const label = wasMusic && wasVideo ? 'BOTH Music & Video' : wasMusic ? 'Music Synth' : 'Video Stream';
+        updateHud('✊', `${source} → Paused ${label}`, 'FIST PAUSE', 1600);
+      }
+
+      // 🖐️ Open Palm -> Resume Paused Media Set (or Start Both if None Paused Yet)
+      function executePalmResume(source = '🖐️ Open Palm') {
+        UniBridge.emit('OPEN_PALM');
+        let resMusic = state.lastPlayingSet.music;
+        let resVideo = state.lastPlayingSet.video;
+
+        if (!resMusic && !resVideo) {
+          resMusic = true;
+          resVideo = true;
+          state.lastPlayingSet = { music: true, video: true };
+        }
+
+        if (state.musicPlaying === resMusic && state.videoPlaying === resVideo) {
+          return;
+        }
+
+        state.musicPlaying = resMusic;
+        state.videoPlaying = resVideo;
+        if (state.musicPlaying) synthAudio.startLoop();
+        synthAudio.blip(392, 587.33);
+        renderDualMediaUI();
+        pulsePipConfirmationRing();
+
+        const label = resMusic && resVideo ? 'BOTH Music & Video' : resMusic ? 'Music Synth' : 'Video Stream';
+        updateHud('🖐️', `${source} → Resumed ${label}`, 'PALM RESUME', 1600);
+      }
+
+      // ☝️ Standing Index Quick Flick Left / Right -> Re-track / Skip
+      function executeIndexMediaFlick(delta, source = '☝️ Standing Index Flick') {
+        UniBridge.emit('INDEX_FLICK_' + (delta > 0 ? 'NEXT' : 'PREV'));
+        // While something is playing, affect only the active player(s). When paused,
+        // use the last active set rather than unexpectedly changing both players.
+        let updateMusic = state.musicPlaying;
+        let updateVideo = state.videoPlaying;
+        if (!updateMusic && !updateVideo) {
+          updateMusic = !!state.lastPlayingSet.music;
+          updateVideo = !!state.lastPlayingSet.video;
+          if (!updateMusic && !updateVideo) {
+            updateMusic = true;
+            updateVideo = true;
+          }
+        }
+
+        if (updateMusic) {
+          state.musicTrackIndex = (state.musicTrackIndex + delta + MUSIC_TRACKS.length) % MUSIC_TRACKS.length;
+          state.musicElapsedSec = 0;
+          if (state.musicPlaying) synthAudio.startLoop();
+        }
+        if (updateVideo) {
+          state.videoSceneIndex = (state.videoSceneIndex + delta + VIDEO_SCENES.length) % VIDEO_SCENES.length;
+          state.videoElapsedSec = 0;
+        }
+
+        renderDualMediaUI();
+        pulsePipConfirmationRing();
+        synthAudio.blip(delta > 0 ? 523.25 : 440, delta > 0 ? 783.99 : 349.23);
+
+        const dirLabel = delta > 0 ? 'Skipped Next ⏭' : '⏮ Re-tracked Previous';
+        const targets = [updateMusic ? 'Music' : '', updateVideo ? 'Video' : ''].filter(Boolean).join(' + ');
+        const activeTitle = updateMusic ? MUSIC_TRACKS[state.musicTrackIndex].title : VIDEO_SCENES[state.videoSceneIndex].title;
+        updateHud('☝️', `${source} → ${dirLabel} (${targets}: ${activeTitle})`, delta > 0 ? 'INDEX SKIP' : 'INDEX RETRACK', 1500);
+      }
+
+      // Refresh-Rate-Aware Storyboard Video Canvas Renderer
+      let storyboardPhase = 0;
+      function renderStoryboardVideo(frameDt = 0) {
+        const c = el.storyboardCanvas;
+        const ctx = c.getContext('2d');
+        const w = c.width;
+        const h = c.height;
+        const scene = VIDEO_SCENES[state.videoSceneIndex];
+
+        if (state.videoPlaying && frameDt > 0) {
+          storyboardPhase += frameDt * 1.92;
+        }
+
+        ctx.fillStyle = scene.colors[2];
+        ctx.fillRect(0, 0, w, h);
+
+        const cx = w / 2;
+        const cy = h / 2;
+        for (let i = 0; i < 9; i++) {
+          const p = (storyboardPhase * 0.38 + i / 9) % 1;
+          const r = 10 + p * 240;
+          ctx.beginPath();
+          ctx.arc(
+            cx + Math.cos(storyboardPhase + i * 0.7) * 24,
+            cy + Math.sin(storyboardPhase * 0.85 + i * 0.7) * 12,
+            r,
+            0,
+            Math.PI * 2
+          );
+          ctx.strokeStyle = i % 2 === 0 ? scene.colors[0] : scene.colors[1];
+          ctx.globalAlpha = (1 - p) * 0.72;
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      // =========================================================================
+      // 9. STAGE D: TALL INERTIAL VERTICAL FEED
+      // =========================================================================
+      function initVerticalFeed() {
+        el.verticalFeedList.innerHTML = '';
+        FEED_CARDS.forEach((item, idx) => {
+          const card = document.createElement('article');
+          card.className =
+            'rounded-2xl bg-[#111827]/90 border border-white/10 p-5 sm:p-6 space-y-2 hover:border-cyan-400/35 transition';
+          card.innerHTML = `
+            <div class="flex items-center justify-between gap-2">
+              <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wider bg-cyan-500/15 text-cyan-300 border border-cyan-400/25">
+                0${idx + 1} • ${item.badge}
+              </span>
+              <span class="text-[11px] font-mono text-slate-500">Dual-Pipeline Stream</span>
+            </div>
+            <h4 class="text-base sm:text-lg font-bold text-white">${item.title}</h4>
+            <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">${item.desc}</p>
+          `;
+          el.verticalFeedList.appendChild(card);
+        });
+      }
+
+      function syncFeedProgress() {
+        const list = el.verticalFeedList;
+        const max = Math.max(1, list.scrollHeight - list.clientHeight);
+        const pct = Math.round((list.scrollTop / max) * 100);
+        el.scrollProgressBadge.textContent = `${pct}%`;
+        el.feedScrollProgressBar.style.width = `${pct}%`;
+      }
+
+      // =========================================================================
+      // 10. 3D GESTURE CLASSIFIER & POINTING VS STANDING INDEX SEPARATION
+      // =========================================================================
+      let handFrameAspect = 16 / 9;
+
+      function toIso3D(lm) {
+        const aspect = handFrameAspect;
+        return { x: lm.x * aspect, y: lm.y, z: lm.z * aspect * 0.85 };
+      }
+
+      function sub3(a, b) {
+        return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+      }
+      function dot3(a, b) {
+        return a.x * b.x + a.y * b.y + a.z * b.z;
+      }
+      function len3(v) {
+        return Math.hypot(v.x, v.y, v.z);
+      }
+      function dist3(a, b) {
+        return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+      }
+
+      function clamp01(value) {
+        return Math.max(0, Math.min(1, value));
+      }
+
+      function getFingerExt3D(pts, wrist, mcp, pip, dip, tip) {
+        const v1 = sub3(pts[pip], pts[mcp]);
+        const v2 = sub3(pts[dip], pts[pip]);
+        const v3 = sub3(pts[tip], pts[dip]);
+        const c1 = dot3(v1, v2) / (len3(v1) * len3(v2) + 1e-6);
+        const c2 = dot3(v2, v3) / (len3(v2) * len3(v3) + 1e-6);
+        const avgCos = (c1 + c2) * 0.5;
+        const chainLength = len3(v1) + len3(v2) + len3(v3) + 1e-6;
+        const directness = dist3(pts[mcp], pts[tip]) / chainLength;
+        const reachRatio = dist3(pts[wrist], pts[tip]) / (dist3(pts[wrist], pts[pip]) + 1e-6);
+
+        // Joint alignment is the primary signal. Directness and palm-relative reach
+        // help distinguish a straight finger from a curled finger without relying
+        // on whether the hand is upright, sideways, or rotated.
+        const angleScore = clamp01((avgCos - 0.18) / 0.72);
+        const straightnessScore = clamp01((directness - 0.58) / 0.38);
+        const reachScore = clamp01((reachRatio - 0.98) / 0.58);
+        return angleScore * 0.55 + straightnessScore * 0.30 + reachScore * 0.15;
+      }
+
+      function getHystereticFingerState(key, score) {
+        const wasExtended = !!state.fingerExtensionState[key];
+        const threshold = wasExtended ? 0.43 : 0.51;
+        const isExtended = score >= threshold;
+        state.fingerExtensionState[key] = isExtended;
+        return isExtended;
+      }
+
+      function classifyGesture3D(lm) {
+        if (!Array.isArray(lm) || lm.length < 21) {
+          return { pose: 'NONE', pinchRatio: 1, isPointingAtCamera: false };
+        }
+
+        for (let i = 0; i < 21; i++) {
+          if (!lm[i] || !Number.isFinite(lm[i].x) || !Number.isFinite(lm[i].y) || !Number.isFinite(lm[i].z)) {
+            return { pose: 'NONE', pinchRatio: 1, isPointingAtCamera: false };
+          }
+        }
+
+        const pts = lm.map(toIso3D);
+        const wrist = pts[0];
+        const palmScale = Math.max(0.0001, dist3(wrist, pts[9]));
+
+        const thumbScore = getFingerExt3D(pts, 0, 1, 2, 3, 4);
+        const indexScore = getFingerExt3D(pts, 0, 5, 6, 7, 8);
+        const middleScore = getFingerExt3D(pts, 0, 9, 10, 11, 12);
+        const ringScore = getFingerExt3D(pts, 0, 13, 14, 15, 16);
+        const pinkyScore = getFingerExt3D(pts, 0, 17, 18, 19, 20);
+
+        const indexExt = getHystereticFingerState('index', indexScore);
+        const middleExt = getHystereticFingerState('middle', middleScore);
+        const ringExt = getHystereticFingerState('ring', ringScore);
+        const pinkyExt = getHystereticFingerState('pinky', pinkyScore);
+        const pinchRatio = dist3(pts[4], pts[8]) / palmScale;
+
+        // An index finger aimed at the camera moves predominantly along the depth
+        // axis: its tip is closer to the camera (smaller MediaPipe z) than its MCP.
+        // The old OR-based test marked many ordinary upright fingers as pointing.
+        const indexVector = sub3(pts[8], pts[5]);
+        const indexVectorLength = Math.max(1e-5, len3(indexVector));
+        const indexZDelta = lm[5].z - lm[8].z;
+        const forwardDepthRatio = -indexVector.z / indexVectorLength;
+        const wasPointingAtCamera = state.indexPointingAtCamera;
+        const depthThreshold = state.config.pointingZThreshold * (wasPointingAtCamera ? 0.72 : 1);
+        const directionThreshold = wasPointingAtCamera ? 0.27 : 0.34;
+        const isPointingAtCamera =
+          indexZDelta > depthThreshold &&
+          forwardDepthRatio > directionThreshold;
+        state.indexPointingAtCamera = isPointingAtCamera;
+
+        state.telemetry.fingerScores = {
+          thumb: thumbScore,
+          index: indexScore,
+          middle: middleScore,
+          ring: ringScore,
+          pinky: pinkyScore,
+        };
+        state.telemetry.pinchRatio = pinchRatio;
+        state.telemetry.indexZDelta = indexZDelta;
+        state.telemetry.indexMode = isPointingAtCamera ? '🎯 Pointing (Cursor)' : '☝️ Standing (Flick)';
+
+        const en = state.config.enabledGestures;
+
+        // Gesture priority prevents partial poses from being interpreted as a
+        // single-index gesture while the user is opening or closing the hand.
+        if (en.OPEN_PALM && indexExt && middleExt && ringExt && pinkyExt) {
+          return { pose: 'OPEN_PALM', pinchRatio, isPointingAtCamera };
+        }
+
+        if (en.THREE_FINGERS && indexExt && middleExt && ringExt && !pinkyExt) {
+          return { pose: 'THREE_FINGERS', pinchRatio, isPointingAtCamera };
+        }
+
+        if (en.TWO_FINGERS && indexExt && middleExt && !ringExt && !pinkyExt) {
+          return { pose: 'TWO_FINGERS', pinchRatio, isPointingAtCamera };
+        }
+
+        // Pinch uses a tighter threshold than the old broad fallback so a closed
+        // fist cannot be swallowed by INDEX_ACTIVE merely because thumb and index
+        // happen to be near each other.
+        const pinchReleaseThresh = state.config.pinchRatioThreshold + 0.08;
+        const indexPinching = pinchRatio < pinchReleaseThresh * 1.15 && indexScore >= 0.30;
+        if (
+          (en.POINT_CURSOR || en.INDEX_FLICK) &&
+          !middleExt &&
+          !ringExt &&
+          !pinkyExt &&
+          (indexExt || indexPinching)
+        ) {
+          return { pose: 'INDEX_ACTIVE', pinchRatio, isPointingAtCamera };
+        }
+
+        if (
+          en.FIST &&
+          !indexExt &&
+          !middleExt &&
+          !ringExt &&
+          !pinkyExt &&
+          (!indexPinching || pinchRatio >= pinchReleaseThresh * 1.25)
+        ) {
+          return { pose: 'FIST', pinchRatio, isPointingAtCamera };
+        }
+
+        return { pose: 'NONE', pinchRatio, isPointingAtCamera };
+      }
+
+      // =========================================================================
+      // 11. 3-STAGE SMART STABILIZED AIR CURSOR + MAGNETIC SNAP + CLICK FREEZE
+      // =========================================================================
+      let currentMagnetEl = null;
+
+      function clearMagneticHighlight() {
+        if (currentMagnetEl) {
+          currentMagnetEl.classList.remove('magnet-active');
+          currentMagnetEl = null;
+        }
+      }
+
+      function applyMagneticSnap(x, y) {
+        const radius = state.config.magnetRadius;
+        if (radius <= 0) {
+          clearMagneticHighlight();
+          if (el.magnetStatusBadge) el.magnetStatusBadge.textContent = '🧲 Magnet: Disabled';
+          return { x, y, lockedLabel: '', target: null };
+        }
+
+        const targets = document.querySelectorAll('[data-magnet="true"]');
+        let bestEl = null;
+        let bestDist = radius;
+        let snapX = x;
+        let snapY = y;
+
+        for (let i = 0; i < targets.length; i++) {
+          const t = targets[i];
+          if (t.offsetParent === null || t.disabled || t.getAttribute('aria-disabled') === 'true') continue;
+          const r = t.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) continue;
+
+          // Distance from cursor to target bounding box
+          const clampedX = Math.max(r.left, Math.min(r.right, x));
+          const clampedY = Math.max(r.top, Math.min(r.bottom, y));
+          const edgeDist = Math.hypot(x - clampedX, y - clampedY);
+
+          if (edgeDist < bestDist) {
+            bestDist = edgeDist;
+            bestEl = t;
+            const cx = r.left + r.width * 0.5;
+            const cy = r.top + r.height * 0.5;
+            // For wide sliders, snap Y to slider center while preserving X along track
+            if (t.id === 'arenaSliderTrack') {
+              snapX = x;
+              snapY = cy;
+            } else {
+              snapX = x + (cx - x) * 0.45;
+              snapY = y + (cy - y) * 0.45;
+            }
+          }
+        }
+
+        if (bestEl !== currentMagnetEl) {
+          clearMagneticHighlight();
+          currentMagnetEl = bestEl;
+          if (currentMagnetEl) {
+            currentMagnetEl.classList.add('magnet-active');
+          }
+        }
+
+        const label = bestEl ? bestEl.dataset.magnetLabel || bestEl.textContent.trim().slice(0, 18) : '';
+        if (el.magnetStatusBadge) {
+          el.magnetStatusBadge.textContent = label ? `🧲 Magnet Locked: ${label}` : '🧲 Magnet: Scanning Targets';
+        }
+        return { x: snapX, y: snapY, lockedLabel: label, target: bestEl };
+      }
+
+      function dispatchPointerEvent(type, targetEl, x, y) {
+        if (!targetEl || !targetEl.dispatchEvent) return;
+        const isRelease = type === 'mouseup';
+        const opts = {
+          bubbles: true,
+          cancelable: true,
+          view: window,
+          clientX: x,
+          clientY: y,
+          button: 0,
+          buttons: isRelease ? 0 : 1,
+        };
+
+        // PointerEvent is not available in every older mobile browser. Dispatch
+        // it when supported, but always attempt the compatibility MouseEvent too.
+        if (typeof window.PointerEvent === 'function') {
+          try {
+            targetEl.dispatchEvent(new PointerEvent(type.replace('mouse', 'pointer'), {
+              ...opts,
+              pointerId: 1,
+              pointerType: 'mouse',
+              isPrimary: true,
+            }));
+          } catch (e) {}
+        }
+        try {
+          targetEl.dispatchEvent(new MouseEvent(type, opts));
+        } catch (e) {}
+      }
+
+      function hideSmartCursor() {
+        if (state.cursor.visible) {
+          state.cursor.visible = false;
+          el.airCursor.classList.add('hidden');
+        }
+        clearMagneticHighlight();
+        if (el.magnetStatusBadge) el.magnetStatusBadge.textContent = '🧲 Magnet: Scanning Targets';
+        if (state.cursor.isPinched && state.cursor.downElement) {
+          dispatchPointerEvent('mouseup', state.cursor.downElement, state.cursor.x, state.cursor.y);
+        }
+        state.cursor.isPinched = false;
+        state.cursor.isHolding = false;
+        state.cursor.downElement = null;
+        state.cursor.magnetLabel = '';
+        state.cursor.freezeUntil = 0;
+        el.airCursorRing.style.strokeDashoffset = '138.23';
+        el.airCursorDot.classList.remove('scale-150', 'bg-violet-300');
+        el.airCursorBadge.textContent = '🎯 Cursor';
+      }
+
+      function updateSmartCursorAndPinch(lm, pinchRatio, isPointingAtCamera, frameDt = 1 / 60) {
+        const now = performance.now();
+        const pinchDownThresh = state.config.pinchRatioThreshold;
+        const pinchUpThresh = pinchDownThresh + 0.08;
+
+        // Mirrored normalized coordinates follow the visible camera preview.
+        const mirX = 1 - lm[8].x;
+        const mirY = lm[8].y;
+        const normX = clamp01((mirX - 0.12) / 0.76);
+        const normY = clamp01((mirY - 0.12) / 0.76);
+        const targetX = normX * Math.max(1, window.innerWidth - 1);
+        const targetY = normY * Math.max(1, window.innerHeight - 1);
+
+        // Standing-index flick detection uses displacement across a short window,
+        // rather than dividing one noisy frame-to-frame change by a tiny dt.
+        if (
+          state.config.enabledGestures.INDEX_FLICK &&
+          !isPointingAtCamera &&
+          !state.cursor.isPinched
+        ) {
+          if (state.lastStandingIndexX === null || now - state.lastStandingIndexTime > 180) {
+            state.lastStandingIndexX = mirX;
+            state.lastStandingIndexTime = now;
+          } else {
+            const elapsedMs = now - state.lastStandingIndexTime;
+            const elapsedSec = Math.max(0.016, elapsedMs / 1000);
+            const displacement = mirX - state.lastStandingIndexX;
+            const velocity = displacement / elapsedSec;
+            if (Math.abs(displacement) >= 0.095 && Math.abs(velocity) >= 0.72 && now - state.cooldowns.indexFlick > 520) {
+              state.cooldowns.indexFlick = now;
+              state.lastStandingIndexX = mirX;
+              state.lastStandingIndexTime = now;
+              executeIndexMediaFlick(velocity > 0 ? 1 : -1, '☝️ Standing Index Flick');
+              return;
+            }
+            // Re-anchor unusually large movements so a direction reversal remains
+            // detectable without waiting for the old sample window to expire.
+            if (Math.abs(displacement) > 0.22) {
+              state.lastStandingIndexX = mirX;
+              state.lastStandingIndexTime = now;
+            }
+          }
+        } else {
+          state.lastStandingIndexX = null;
+          state.lastStandingIndexTime = 0;
+        }
+
+        if (!state.config.enabledGestures.POINT_CURSOR) {
+          hideSmartCursor();
+          return;
+        }
+
+        // Stage 3: Freeze the cursor briefly at pinch start to prevent the finger
+        // closing motion from pulling the pointer away from the intended target.
+        if (now < state.cursor.freezeUntil) {
+          state.cursor.x = state.cursor.frozenX;
+          state.cursor.y = state.cursor.frozenY;
+        } else {
+          const stab = state.config.cursorStabilization;
+          const dx = targetX - state.cursor.x;
+          const dy = targetY - state.cursor.y;
+          const dist = Math.hypot(dx, dy);
+          const deadzonePx = 5.5 * stab;
+
+          if (dist > deadzonePx) {
+            const effectiveDist = dist - deadzonePx;
+            const minAlpha = Math.max(0.08, 0.32 * (1 - stab * 0.65));
+            const speedBoost = Math.min(1, effectiveDist / 45);
+            const baseAlpha = minAlpha + (0.85 - minAlpha) * speedBoost;
+            const alpha = 1 - Math.pow(1 - baseAlpha, frameDt * 60);
+            const nextX = state.cursor.x + dx * alpha;
+            const nextY = state.cursor.y + dy * alpha;
+            const snapped = applyMagneticSnap(nextX, nextY);
+            state.cursor.x = snapped.x;
+            state.cursor.y = snapped.y;
+            state.cursor.magnetLabel = snapped.lockedLabel;
+          }
+        }
+
+        if (!state.cursor.visible) {
+          state.cursor.visible = true;
+          el.airCursor.classList.remove('hidden');
+        }
+        el.airCursor.style.transform = `translate3d(${state.cursor.x.toFixed(1)}px, ${state.cursor.y.toFixed(1)}px, 0)`;
+
+        // The cursor itself has pointer-events:none, so it must be hidden while
+        // hit-testing. Keep the element captured at pinch-start; never fall through
+        // to a different element if the pinch began in empty space.
+        el.airCursor.style.visibility = 'hidden';
+        const hitEl = document.elementFromPoint(state.cursor.x, state.cursor.y);
+        el.airCursor.style.visibility = 'visible';
+
+        if (hitEl && hitEl.id === 'spatialCanvas') {
+          const r = hitEl.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) {
+            state.spatialCursor.x = clamp01((state.cursor.x - r.left) / r.width);
+            state.spatialCursor.y = clamp01((state.cursor.y - r.top) / r.height);
+            el.spatialCoordPill.textContent = `Field Vector: (${state.spatialCursor.x.toFixed(2)}, ${state.spatialCursor.y.toFixed(2)})`;
+          }
+        }
+
+        if (!state.cursor.isPinched && pinchRatio < pinchDownThresh) {
+          state.cursor.isPinched = true;
+          state.cursor.pinchStartTime = now;
+          state.cursor.isHolding = false;
+          state.cursor.frozenX = state.cursor.x;
+          state.cursor.frozenY = state.cursor.y;
+          state.cursor.freezeUntil = now + 150;
+          state.cursor.downElement = hitEl || null;
+
+          el.airCursorDot.classList.add('scale-150', 'bg-violet-300');
+          el.airCursorBadge.textContent = '👌 Pinch Freeze';
+          if (state.cursor.downElement) {
+            dispatchPointerEvent('mousedown', state.cursor.downElement, state.cursor.x, state.cursor.y);
+          }
+        } else if (state.cursor.isPinched) {
+          if (pinchRatio > pinchUpThresh) {
+            const heldDuration = now - state.cursor.pinchStartTime;
+            const target = state.cursor.downElement;
+
+            if (target) {
+              dispatchPointerEvent('mouseup', target, state.cursor.x, state.cursor.y);
+              if (!state.cursor.isHolding && heldDuration < state.config.holdThresholdMs) {
+                const clickable = target.closest('button, [role="button"], a, input') || target;
+                if (typeof clickable.click === 'function') {
+                  clickable.click();
+                  UniBridge.emit('PINCH_CLICK');
+                  pulsePipConfirmationRing();
+                }
+              }
+            }
+
+            state.cursor.isPinched = false;
+            state.cursor.isHolding = false;
+            state.cursor.downElement = null;
+            el.airCursorRing.style.strokeDashoffset = '138.23';
+            el.airCursorDot.classList.remove('scale-150', 'bg-violet-300');
+          } else {
+            const moveTarget = state.cursor.downElement;
+            if (moveTarget) {
+              dispatchPointerEvent('mousemove', moveTarget, state.cursor.x, state.cursor.y);
+            }
+
+            const heldMs = now - state.cursor.pinchStartTime;
+            const pct = Math.min(1, heldMs / state.config.holdThresholdMs);
+            el.airCursorRing.style.strokeDashoffset = String(138.23 * (1 - pct));
+            if (pct >= 1 && !state.cursor.isHolding) {
+              state.cursor.isHolding = true;
+              el.airCursorBadge.textContent = '✊ Holding / Dragging';
+            }
+          }
+        } else {
+          el.airCursorRing.style.strokeDashoffset = '138.23';
+          el.airCursorBadge.textContent = state.cursor.magnetLabel
+            ? `🧲 ${state.cursor.magnetLabel}`
+            : isPointingAtCamera ? '🎯 Cursor' : '☝️ Flick Ready';
+        }
+
+        updateHud(
+          isPointingAtCamera ? '🎯' : '☝️',
+          state.cursor.isHolding
+            ? 'Air Cursor Holding / Dragging'
+            : state.cursor.isPinched
+            ? 'Pinched (150ms Freeze) — Release Quickly to Tap'
+            : isPointingAtCamera
+            ? 'Smart Stabilized Air Cursor Active'
+            : 'Standing Index — Flick L/R to Skip Media or Aim Forward for Cursor',
+          state.cursor.isHolding ? 'HOLDING' : isPointingAtCamera ? 'CURSOR' : 'FLICK READY',
+          0
+        );
+      }
+
+      // =========================================================================
+      // 12. GESTURE EXECUTION ROUTER (DISPLAY-RATE-INTERPOLATED LANDMARKS)
+      // =========================================================================
+      function resetGestureTracking() {
+        state.stablePose = 'NONE';
+        state.candidatePose = 'NONE';
+        state.candidateFrames = 0;
+        state.poseEnterTime = 0;
+        state.poseActionFired = false;
+        state.swipeAnchorX = null;
+        state.lastVertY = null;
+        state.lastVertTime = 0;
+        state.lastStandingIndexX = null;
+        state.lastStandingIndexTime = 0;
+        state.fingerExtensionState = { index: false, middle: false, ring: false, pinky: false };
+        state.indexPointingAtCamera = false;
+        state.telemetry.fingerScores = { thumb: 0, index: 0, middle: 0, ring: 0, pinky: 0 };
+        state.telemetry.pinchRatio = 0;
+        state.telemetry.indexZDelta = 0;
+        state.telemetry.indexMode = '—';
+        updateCarouselChargeBar(0, 'Ready');
+        hideSmartCursor();
+      }
+
+      function processHandLandmarks60Fps(lm, allowActions = true, frameDt = 1 / 60) {
+        const now = performance.now();
+        const { pose, pinchRatio, isPointingAtCamera } = classifyGesture3D(lm);
+
+        if (pose === state.candidatePose) {
+          state.candidateFrames++;
+        } else {
+          state.candidatePose = pose;
+          state.candidateFrames = 1;
+        }
+
+        // Three render frames (~50ms at 60 FPS) reject brief AI landmark noise
+        // without making deliberate gesture changes feel sluggish.
+        if (state.candidateFrames >= 3 && state.stablePose !== pose) {
+          state.stablePose = pose;
+          state.poseEnterTime = now;
+          state.poseActionFired = false;
+          state.swipeAnchorX = null;
+          state.lastVertY = null;
+          state.lastVertTime = 0;
+          state.lastStandingIndexX = null;
+          state.lastStandingIndexTime = 0;
+          updateCarouselChargeBar(0, 'Ready');
+        }
+
+        const activePose = state.stablePose;
+        const pipLabels = {
+          OPEN_PALM: ['🖐️', 'Open Palm (Resume)'],
+          FIST: ['✊', 'Closed Fist (Pause)'],
+          TWO_FINGERS: ['✌️', '2-Finger Swipe'],
+          THREE_FINGERS: ['🤟', '3-Finger Fast Flick'],
+          INDEX_ACTIVE: [isPointingAtCamera ? '🎯' : '☝️', isPointingAtCamera ? 'Smart Cursor' : 'Standing Index'],
+          NONE: ['👀', 'Hand Tracked'],
+        };
+        const [pEmoji, pText] = pipLabels[activePose] || pipLabels.NONE;
+        if (domCache.pipEmoji !== pEmoji) {
+          el.pipGestureEmoji.textContent = pEmoji;
+          domCache.pipEmoji = pEmoji;
+        }
+        if (domCache.pipText !== pText) {
+          el.pipGestureText.textContent = pText;
+          domCache.pipText = pText;
+        }
+
+        if (activePose !== 'INDEX_ACTIVE') {
+          hideSmartCursor();
+        }
+
+        // A temporarily missing AI detection may keep the visual skeleton alive,
+        // but it must never fire a pause, resume, click, or flick action.
+        if (!allowActions) return;
+
+        if (activePose === 'FIST') {
+          if (now - state.poseEnterTime >= 150 && !state.poseActionFired && now - state.cooldowns.fistPause > 600) {
+            state.poseActionFired = true;
+            state.cooldowns.fistPause = now;
+            executeFistPause('✊ Closed Fist');
+          }
+          return;
+        }
+
+        if (activePose === 'OPEN_PALM') {
+          if (now - state.poseEnterTime >= 150 && !state.poseActionFired && now - state.cooldowns.palmResume > 600) {
+            state.poseActionFired = true;
+            state.cooldowns.palmResume = now;
+            executePalmResume('🖐️ Open Palm');
+          }
+          return;
+        }
+
+        if (activePose === 'TWO_FINGERS') {
+          const avgX = 1 - (lm[8].x + lm[12].x) * 0.5;
+          const avgY = (lm[8].y + lm[12].y) * 0.5;
+          if (state.swipeAnchorX === null) state.swipeAnchorX = avgX;
+          if (state.lastVertY === null) state.lastVertY = avgY;
+
+          const dx = avgX - state.swipeAnchorX;
+          const horizThresh = 0.13 / state.config.twoFingerSpeed;
+          const charge = Math.max(-1, Math.min(1, dx / horizThresh));
+          updateCarouselChargeBar(charge, '✌️ 2-Finger 1-Step');
+
+          if (now - state.cooldowns.carousel > 420 && Math.abs(charge) >= 1.0) {
+            state.cooldowns.carousel = now;
+            state.swipeAnchorX = avgX;
+            updateCarouselChargeBar(0, '✌️ 2-Finger 1-Step');
+            navigateCarousel(dx < 0 ? 1 : -1, false, '✌️ 2-Finger Swipe');
+            return;
+          }
+
+          const dt = state.lastVertTime > 0 ? Math.max(0.008, Math.min(0.08, (now - state.lastVertTime) / 1000)) : 1 / 60;
+          const dy = avgY - state.lastVertY;
+          state.lastVertY = avgY;
+          state.lastVertTime = now;
+          uniScrollAccum += dy;
+          if (Math.abs(uniScrollAccum) > 0.11 && now - uniScrollCool > 420) {
+            UniBridge.emit(uniScrollAccum > 0 ? 'TWO_SCROLL_DOWN' : 'TWO_SCROLL_UP');
+            uniScrollAccum = 0; uniScrollCool = now;
+          }
+          if (Math.abs(dy) > 0.0008) {
+            const viewportScale = Math.max(300, Math.min(650, el.verticalFeedList.clientHeight || 460));
+            const directVelocity = (dy * viewportScale) / dt;
+            state.scrollVelY = Math.max(-2400, Math.min(2400, directVelocity * state.config.twoFingerSpeed));
+            state.scrollModeLabel = '✌️ 2-Finger 1:1 Scroll';
+            el.scrollModeBadge.textContent = 'Mode: ✌️ 2-Finger 1:1 Scroll';
+          }
+
+          updateHud('✌️', 'Two Fingers — Swipe L/R (1-Step) or Move Up/Down (1:1 Scroll)', '2-FINGER', 0);
+          return;
+        }
+
+        if (activePose === 'THREE_FINGERS') {
+          const avgX = 1 - (lm[8].x + lm[12].x + lm[16].x) / 3;
+          const avgY = (lm[8].y + lm[12].y + lm[16].y) / 3;
+          if (state.swipeAnchorX === null) state.swipeAnchorX = avgX;
+          if (state.lastVertY === null) state.lastVertY = avgY;
+
+          const dx = avgX - state.swipeAnchorX;
+          const flickSensitivity = Math.max(0.65, Math.min(1.5, state.config.threeFingerMult / 3.5));
+          const fastThresh = 0.085 / flickSensitivity;
+          const charge = Math.max(-1, Math.min(1, dx / fastThresh));
+          updateCarouselChargeBar(charge, '🤟 3-Finger Fast Flick');
+
+          if (now - state.cooldowns.carousel > 380 && Math.abs(charge) >= 1.0) {
+            state.cooldowns.carousel = now;
+            state.swipeAnchorX = avgX;
+            updateCarouselChargeBar(0, '🤟 3-Finger Fast Flick');
+            navigateCarousel(dx < 0 ? 1 : -1, true, '🤟 3-Finger Fast Flick');
+            return;
+          }
+
+          const dt = state.lastVertTime > 0 ? Math.max(0.008, Math.min(0.08, (now - state.lastVertTime) / 1000)) : 1 / 60;
+          const dy = avgY - state.lastVertY;
+          state.lastVertY = avgY;
+          state.lastVertTime = now;
+          if (Math.abs(dy) > 0.0012) {
+            const viewportScale = Math.max(300, Math.min(650, el.verticalFeedList.clientHeight || 460));
+            const normalizedSpeed = dy / dt;
+            const impulse = Math.max(-4200, Math.min(4200, normalizedSpeed * viewportScale * state.config.threeFingerMult * 1.35));
+            state.scrollVelY = Math.max(-4200, Math.min(4200, state.scrollVelY * 0.35 + impulse * 0.65));
+            state.scrollModeLabel = `🤟 3-Finger ${state.config.threeFingerMult.toFixed(1)}x Flick`;
+            el.scrollModeBadge.textContent = `Mode: 🤟 3-Finger ${state.config.threeFingerMult.toFixed(1)}x Flick`;
+          }
+
+          updateHud('🤟', `Three Fingers — Fast Flick L/R or ${state.config.threeFingerMult.toFixed(1)}x Vertical Fling`, '3-FINGER FLICK', 0);
+          return;
+        }
+
+        if (activePose === 'INDEX_ACTIVE') {
+          updateSmartCursorAndPinch(lm, pinchRatio, isPointingAtCamera, frameDt);
+        }
+      }
+
+      // =========================================================================
+      // 13. DUAL-PIPELINE ENGINE: ADAPTIVE RENDER + ASYNC AI MUTEX
+      // =========================================================================
+      let handsDetector = null;
+      const offscreenAiCanvas = document.createElement('canvas');
+      offscreenAiCanvas.width = 320;
+      offscreenAiCanvas.height = 180;
+      const offscreenAiCtx = offscreenAiCanvas.getContext('2d', { alpha: false });
+
+      // Velocity-predicted display-rate landmark interpolation buffers
+      let aiTargetLandmarks = null;
+      let aiPrevLandmarks = null;
+      let aiLandmarkVel = Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 }));
+      let renderLandmarks60 = null;
+      let lastAiArrivalMs = 0;
+      let lastHandSeenMs = 0;
+      let lastAiResultHadHand = false;
+      let webcamSessionId = 0;
+      let activeInferenceSessionId = 0;
+      let lastMasterFrameMs = 0;
+      const HAND_LOST_GRACE_MS = 115;
+
+      // Telemetry Counters
+      let renderFrameCount = 0;
+      let renderFpsTimer = performance.now();
+      let aiFrameCount = 0;
+      let aiHzTimer = performance.now();
+
+      function onAiResults(results) {
+        // Ignore detections returned by an inference request from a stopped camera
+        // session. This prevents an old async callback from resurrecting a cursor.
+        if (!state.webcamActive || activeInferenceSessionId !== webcamSessionId) return;
+
+        const now = performance.now();
+        aiFrameCount++;
+        if (now - aiHzTimer >= 500) {
+          state.telemetry.aiHz = Math.round((aiFrameCount * 1000) / (now - aiHzTimer));
+          const hzText = `AI ${state.telemetry.aiHz}Hz`;
+          if (domCache.pipAiHz !== hzText) {
+            el.pipAiHzBadge.textContent = hzText;
+            domCache.pipAiHz = hzText;
+          }
+          aiFrameCount = 0;
+          aiHzTimer = now;
+        }
+
+        const hasHand = !!(results && results.multiHandLandmarks && results.multiHandLandmarks.length > 0);
+        lastAiResultHadHand = hasHand;
+
+        if (hasHand) {
+          const fresh = results.multiHandLandmarks[0];
+          if (!Array.isArray(fresh) || fresh.length < 21 || fresh.some((point) =>
+            !point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.z)
+          )) {
+            lastAiResultHadHand = false;
+            return;
+          }
+          const previousSeen = lastHandSeenMs;
+          const handGap = previousSeen > 0 ? now - previousSeen : Infinity;
+          const canEstimateVelocity = !!aiTargetLandmarks && handGap <= HAND_LOST_GRACE_MS;
+          const dt = canEstimateVelocity
+            ? Math.max(0.008, Math.min(0.1, (now - lastAiArrivalMs) / 1000))
+            : 1 / 60;
+          lastHandSeenMs = now;
+          lastAiArrivalMs = now;
+
+          if (canEstimateVelocity) {
+            for (let i = 0; i < 21; i++) {
+              aiLandmarkVel[i].x = (fresh[i].x - aiTargetLandmarks[i].x) / dt;
+              aiLandmarkVel[i].y = (fresh[i].y - aiTargetLandmarks[i].y) / dt;
+              aiLandmarkVel[i].z = (fresh[i].z - aiTargetLandmarks[i].z) / dt;
+            }
+          } else {
+            for (let i = 0; i < 21; i++) aiLandmarkVel[i] = { x: 0, y: 0, z: 0 };
+          }
+
+          aiPrevLandmarks = aiTargetLandmarks;
+          aiTargetLandmarks = fresh.map((p) => ({ x: p.x, y: p.y, z: p.z }));
+          if (!renderLandmarks60 || !canEstimateVelocity) {
+            renderLandmarks60 = fresh.map((p) => ({ x: p.x, y: p.y, z: p.z }));
+          }
+        }
+        // On a missed detection, retain the most recent landmarks briefly. A single
+        // dropped inference frame should not make a stable hand gesture disappear.
+      }
+
+      function stepInterpolatedLandmarks60Fps(nowMs, frameDt = 1 / 60) {
+        if (!state.webcamActive || !aiTargetLandmarks || !renderLandmarks60) return null;
+
+        if (lastHandSeenMs <= 0 || nowMs - lastHandSeenMs > HAND_LOST_GRACE_MS) {
+          aiTargetLandmarks = null;
+          aiPrevLandmarks = null;
+          renderLandmarks60 = null;
+          lastAiResultHadHand = false;
+          lastHandSeenMs = 0;
+          for (let i = 0; i < 21; i++) aiLandmarkVel[i] = { x: 0, y: 0, z: 0 };
+          resetGestureTracking();
+          return null;
+        }
+
+        const leadSec = Math.min(0.018, Math.max(0, (nowMs - lastAiArrivalMs) / 1000));
+        const blend = 1 - Math.pow(1 - 0.55, frameDt * 60);
+        for (let i = 0; i < 21; i++) {
+          const predX = aiTargetLandmarks[i].x + aiLandmarkVel[i].x * leadSec * 0.4;
+          const predY = aiTargetLandmarks[i].y + aiLandmarkVel[i].y * leadSec * 0.4;
+          const predZ = aiTargetLandmarks[i].z + aiLandmarkVel[i].z * leadSec * 0.4;
+          renderLandmarks60[i].x += (predX - renderLandmarks60[i].x) * blend;
+          renderLandmarks60[i].y += (predY - renderLandmarks60[i].y) * blend;
+          renderLandmarks60[i].z += (predZ - renderLandmarks60[i].z) * blend;
+        }
+        return renderLandmarks60;
+      }
+
+      function renderHdCameraPip(nowMs, frameDt = 1 / 60) {
+        const canvas = el.hdDisplayCanvas;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        const w = canvas.width;
+        const h = canvas.height;
+
+        ctx.save();
+        ctx.clearRect(0, 0, w, h);
+
+        // Mirror horizontally for natural reflection
+        ctx.translate(w, 0);
+        ctx.scale(-1, 1);
+
+        if (el.hdWebcamVideo.readyState >= 2) {
+          ctx.drawImage(el.hdWebcamVideo, 0, 0, w, h);
+        }
+
+        const lm = stepInterpolatedLandmarks60Fps(nowMs, frameDt);
+        if (lm) {
+          processHandLandmarks60Fps(lm, lastAiResultHadHand, frameDt);
+
+          // Draw the hand skeleton overlay
+          if (typeof window.drawConnectors === 'function' && typeof window.HAND_CONNECTIONS !== 'undefined') {
+            window.drawConnectors(ctx, lm, window.HAND_CONNECTIONS, {
+              color: '#22d3ee',
+              lineWidth: 3,
+            });
+            window.drawLandmarks(ctx, lm, {
+              color: '#a855f7',
+              fillColor: '#ecfeff',
+              lineWidth: 1.5,
+              radius: 4,
+            });
+          } else {
+            ctx.fillStyle = '#22d3ee';
+            for (let i = 0; i < 21; i++) {
+              ctx.beginPath();
+              ctx.arc(lm[i].x * w, lm[i].y * h, 4.5, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        } else {
+          hideSmartCursor();
+          state.stablePose = 'NONE';
+          state.swipeAnchorX = null;
+          state.lastVertY = null;
+          if (domCache.pipEmoji !== '👀') {
+            el.pipGestureEmoji.textContent = '👀';
+            domCache.pipEmoji = '👀';
+          }
+          if (domCache.pipText !== 'Scanning...') {
+            el.pipGestureText.textContent = 'Scanning...';
+            domCache.pipText = 'Scanning...';
+          }
+        }
+
+        ctx.restore();
+      }
+
+      function updateSettingsDiagnostics() {
+        if (state.activeTab !== 'settings') return;
+        const t = state.telemetry;
+        el.diagRenderFpsPill.textContent = `${t.renderFps} FPS`;
+        el.diagResText.textContent = t.resolutionLabel;
+        el.diagAiRateText.textContent = `${t.aiHz} Hz • ${t.aiLatencyMs.toFixed(1)} ms`;
+        el.diagPoseText.textContent = state.stablePose;
+        el.diagIndexModeText.textContent = t.indexMode;
+        el.diagZDeltaText.textContent = t.indexZDelta.toFixed(3);
+        el.diagPinchText.textContent = t.pinchRatio > 0 ? t.pinchRatio.toFixed(3) : '—';
+
+        const rows = [
+          ['Thumb', t.fingerScores.thumb],
+          ['Index', t.fingerScores.index],
+          ['Middle', t.fingerScores.middle],
+          ['Ring', t.fingerScores.ring],
+          ['Pinky', t.fingerScores.pinky],
+        ];
+        el.diagFingerBarsList.innerHTML = rows
+          .map(([label, val]) => {
+            const pct = Math.round(val * 100);
+            const active = pct >= 48;
+            return `
+              <div class="flex items-center gap-2.5">
+                <span class="w-14 text-slate-400">${label}</span>
+                <div class="flex-1 h-2 rounded-full bg-white/10 overflow-hidden">
+                  <div class="h-full ${active ? 'bg-cyan-400' : 'bg-slate-600'} rounded-full" style="width: ${pct}%;"></div>
+                </div>
+                <span class="w-10 text-right ${active ? 'text-cyan-300 font-bold' : 'text-slate-500'}">${pct}%</span>
+              </div>
+            `;
+          })
+          .join('');
+      }
+
+      // Adaptive Master Render Loop
+      let lastInferVideoTime = -1;
+      let uniScrollAccum = 0;
+      let uniScrollCool = 0;
+      let uniLastHeadlessMs = 0;
+      function masterRenderLoop(nowMs) {
+        if (window.UNI_HEADLESS && nowMs - uniLastHeadlessMs < 28) { requestAnimationFrame(masterRenderLoop); return; }
+        uniLastHeadlessMs = nowMs;
+        const frameDt = lastMasterFrameMs > 0
+          ? Math.max(0.001, Math.min(0.05, (nowMs - lastMasterFrameMs) / 1000))
+          : 1 / 60;
+        lastMasterFrameMs = nowMs;
+
+        // Frame-rate-independent inertial scrolling. The feed is the gesture
+        // destination; scrolling the document at the same time caused double motion.
+        if (Math.abs(state.scrollVelY) > 0.4) {
+          el.verticalFeedList.scrollTop += state.scrollVelY * frameDt;
+          state.scrollVelY *= Math.pow(0.93, frameDt * 60);
+          el.scrollVelocityBadge.textContent = `${Math.round(Math.abs(state.scrollVelY))} px/s`;
+          syncFeedProgress();
+        } else if (state.scrollVelY !== 0) {
+          state.scrollVelY = 0;
+          el.scrollVelocityBadge.textContent = '0 px/s';
+        }
+
+        // 2. Render Stage A & Stage C 60 FPS Canvases
+        if (state.activeTab === 'playground') {
+          renderStageACanvases(frameDt);
+          if (state.videoPlaying) {
+            renderStoryboardVideo(frameDt);
+          }
+        }
+
+        // 3. Multi-Tap Combo Decay Bar
+        if (state.comboCount > 0 && state.lastTapTime > 0) {
+          const rem = Math.max(0, 100 - ((nowMs - state.lastTapTime) / state.multiTapWindowMs) * 100);
+          el.comboDecayBar.style.width = `${rem}%`;
+          if (rem === 0) state.comboCount = 0;
+        }
+
+        // 4. Hold Charge Pad Progress
+        if (state.isChargingHold) {
+          const pct = Math.min(100, Math.round(((nowMs - state.holdStartTime) / 650) * 100));
+          el.holdChargeBar.style.width = `${pct}%`;
+          el.holdChargeLabel.textContent = pct >= 100 ? '✅ 100% Charged!' : `Charging... ${pct}%`;
+          if (pct >= 100) {
+            state.isChargingHold = false;
+            state.holdChargedCount += 1;
+            el.holdChargeCount.textContent = `${state.holdChargedCount}x Charged`;
+            synthAudio.blip(587.33, 880);
+            pulsePipConfirmationRing();
+            updateHud('👌', `Hold Charge Complete! (${state.holdChargedCount}x)`, 'CHARGED', 1300);
+          }
+        }
+
+        // 5. Dual-Pipeline Webcam Render + Async Aspect-Preserving Offscreen AI Inference
+        if (state.webcamActive) {
+          renderHdCameraPip(nowMs, frameDt);
+
+          if (!state.isInferencing && handsDetector && offscreenAiCtx && el.hdWebcamVideo.readyState >= 2 && el.hdWebcamVideo.currentTime !== lastInferVideoTime) {
+            lastInferVideoTime = el.hdWebcamVideo.currentTime;
+            state.isInferencing = true;
+            const inferenceSessionId = webcamSessionId;
+            activeInferenceSessionId = inferenceSessionId;
+            try {
+              offscreenAiCtx.drawImage(el.hdWebcamVideo, 0, 0, offscreenAiCanvas.width, offscreenAiCanvas.height);
+              const t0 = performance.now();
+              handsDetector
+                .send({ image: offscreenAiCanvas })
+                .catch(() => {})
+                .finally(() => {
+                  state.telemetry.aiLatencyMs = performance.now() - t0;
+                  state.isInferencing = false;
+                });
+            } catch (e) {
+              state.isInferencing = false;
+            }
+          }
+        }
+
+        // 6. Live Render FPS Counter
+        renderFrameCount++;
+        if (nowMs - renderFpsTimer >= 400) {
+          const fps = Math.round((renderFrameCount * 1000) / (nowMs - renderFpsTimer));
+          state.telemetry.renderFps = fps;
+          const fpsStr = `${fps} FPS`;
+          if (domCache.pipFps !== fpsStr) {
+            el.pipFpsBadge.textContent = fpsStr;
+            domCache.pipFps = fpsStr;
+          }
+          renderFrameCount = 0;
+          renderFpsTimer = nowMs;
+          updateSettingsDiagnostics();
+        }
+
+        requestAnimationFrame(masterRenderLoop);
+      }
+
+      // =========================================================================
+      // 14. 1080P HD CAMERA LIFECYCLE
+      // =========================================================================
+      function stopHdWebcam() {
+        webcamSessionId++;
+        state.webcamActive = false;
+        state.webcamStarting = false;
+        // Keep the inference mutex locked until any in-flight send() settles.
+        // Its result is ignored because its session id is now stale.
+        aiTargetLandmarks = null;
+        aiPrevLandmarks = null;
+        renderLandmarks60 = null;
+        lastHandSeenMs = 0;
+        lastAiResultHadHand = false;
+        lastAiArrivalMs = 0;
+        resetGestureTracking();
+
+        try {
+          const stream = el.hdWebcamVideo.srcObject;
+          if (stream && stream.getTracks) {
+            stream.getTracks().forEach((t) => t.stop());
+          }
+          el.hdWebcamVideo.srcObject = null;
+        } catch (e) {}
+
+        el.webcamBtnLabel.textContent = 'Enable 1080p Camera';
+        el.webcamBtnDot.className = 'w-2 h-2 rounded-full bg-white';
+        el.webcamToggleBtn.className =
+          'px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-gradient-to-r from-cyan-500 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 text-white shadow-lg shadow-cyan-500/25 transition flex items-center gap-2 cursor-pointer';
+        el.pipStandbyOverlay.classList.remove('hidden');
+        el.pipGestureEmoji.textContent = '📷';
+        el.pipGestureText.textContent = 'Standby';
+        el.pipAiHzBadge.textContent = 'AI 0Hz';
+        domCache.pipEmoji = '📷';
+        domCache.pipText = 'Standby';
+        domCache.pipAiHz = 'AI 0Hz';
+      }
+
+      async function toggleHdWebcam() {
+        if (state.webcamStarting) return;
+        if (state.webcamActive) {
+          stopHdWebcam();
+          updateHud('🖱️', '1080p Camera Stopped — Quick Simulator & Touch/Mouse Ready', 'STANDBY', 1600);
+          return;
+        }
+
+        state.webcamStarting = true;
+        const startSessionId = ++webcamSessionId;
+        el.webcamBtnLabel.textContent = 'Starting 1080p...';
+
+        try {
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            throw new Error('Webcam API not supported.');
+          }
+          if (typeof window.Hands === 'undefined') {
+            throw new Error('MediaPipe Hands script still loading.');
+          }
+
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: {
+              width: { ideal: window.UNI_PERF === 'high' ? 1280 : 640 },
+              height: { ideal: window.UNI_PERF === 'high' ? 720 : 480 },
+              frameRate: { ideal: window.UNI_PERF === 'low' ? 20 : (window.UNI_PERF === 'high' ? 60 : 30) },
+              facingMode: { ideal: 'user' },
+            },
+          });
+
+          if (startSessionId !== webcamSessionId) {
+            stream.getTracks().forEach((track) => track.stop());
+            return;
+          }
+
+          el.hdWebcamVideo.srcObject = stream;
+          await el.hdWebcamVideo.play();
+          if (startSessionId !== webcamSessionId) {
+            stream.getTracks().forEach((track) => track.stop());
+            el.hdWebcamVideo.srcObject = null;
+            return;
+          }
+
+          const track = stream.getVideoTracks()[0];
+          const settings = track && track.getSettings ? track.getSettings() : {};
+          const vw = settings.width || el.hdWebcamVideo.videoWidth || 1920;
+          const vh = settings.height || el.hdWebcamVideo.videoHeight || 1080;
+          handFrameAspect = vw / Math.max(1, vh);
+          // Keep the AI input's source aspect ratio. Stretching every camera into
+          // 320×180 distorts finger angles on 4:3 and portrait cameras.
+          const AI_SIZE = window.UNI_PERF === 'low' ? 224 : (window.UNI_PERF === 'high' ? 384 : 320);
+          if (handFrameAspect >= 1) {
+            offscreenAiCanvas.width = AI_SIZE;
+            offscreenAiCanvas.height = Math.max(120, Math.round(AI_SIZE / handFrameAspect));
+          } else {
+            offscreenAiCanvas.height = AI_SIZE;
+            offscreenAiCanvas.width = Math.max(120, Math.round(AI_SIZE * handFrameAspect));
+          }
+          const cameraFps = Math.round(settings.frameRate || 60);
+          const resTag = vh >= 1000 ? '1080p HD' : vh >= 700 ? '720p HD' : `${vw}×${vh}`;
+          state.telemetry.resolutionLabel = `${resTag} (${vw}×${vh})`;
+          el.pipResBadge.textContent = `${resTag} • Camera ${cameraFps} FPS`;
+
+          if (!handsDetector) {
+            handsDetector = new window.Hands({
+              locateFile: (file) => `mediapipe/${file}`,
+            });
+            await handsDetector.setOptions({
+              maxNumHands: 1,
+              modelComplexity: 0,
+              minDetectionConfidence: 0.50,
+              minTrackingConfidence: 0.50,
+            });
+            handsDetector.onResults(onAiResults);
+          }
+
+          state.webcamActive = true;
+          state.webcamStarting = false;
+          lastHandSeenMs = 0;
+          lastAiResultHadHand = false;
+          el.pipStandbyTitle.textContent = '1080p HD Dual-Pipeline Ready';
+          el.pipStandbySub.textContent = 'Click "Enable 1080p Camera" or use the Quick Simulator pills & touch/mouse controls.';
+          el.pipStandbyOverlay.classList.add('hidden');
+          el.webcamBtnLabel.textContent = 'Stop 1080p Camera';
+          el.webcamBtnDot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-ping';
+          el.webcamToggleBtn.className =
+            'px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-rose-600/90 hover:bg-rose-500 text-white border border-rose-400/40 shadow-lg shadow-rose-500/20 transition flex items-center gap-2 cursor-pointer';
+
+          updateHud('🎥', `${resTag} Dual-Pipeline Active (Adaptive Render + Aspect-Preserving AI)`, 'LIVE', 2200);
+        } catch (err) {
+          if (startSessionId !== webcamSessionId) return;
+          stopHdWebcam();
+          const errorName = err && err.name ? err.name : 'Unknown error';
+          el.pipStandbyTitle.textContent = 'Camera Unavailable';
+          el.pipStandbySub.textContent = `${errorName}. Check camera permission and browser access. Simulator and touch/mouse controls remain available.`;
+          updateHud('🖱️', `Camera Unavailable (${errorName}) — Simulator & Touch/Mouse Active`, 'FALLBACK', 2600);
+        }
+      }
+
+      // =========================================================================
+      // 15. SIMULATOR PILLS, SETTINGS UI & ALL EVENT LISTENERS
+      // =========================================================================
+      function triggerSimulatorPill(code) {
+        switch (code) {
+          case 'FIST_PAUSE':
+            executeFistPause('✊ Simulated Fist');
+            break;
+          case 'PALM_RESUME':
+            executePalmResume('🖐️ Simulated Palm');
+            break;
+          case 'TWO_FINGER_SWIPE':
+            navigateCarousel(1, false, '✌️ Simulated 2-Finger Swipe');
+            break;
+          case 'THREE_FINGER_FLICK':
+            navigateCarousel(1, true, '🤟 Simulated 3-Finger Flick');
+            state.scrollVelY += 1550;
+            el.scrollModeBadge.textContent = 'Mode: 🤟 3-Finger 3.5x Flick';
+            break;
+          case 'CURSOR_CLICK':
+            handleArenaMultiTap();
+            break;
+          case 'INDEX_SKIP':
+            executeIndexMediaFlick(1, '☝️ Simulated Index Skip');
+            break;
+        }
+      }
+
+      function renderGestureTogglesUI() {
+        const list = [
+          { key: 'FIST', icon: '✊', name: 'Closed Fist Pause', desc: 'Pauses Music, Video, or both simultaneously' },
+          { key: 'OPEN_PALM', icon: '🖐️', name: 'Open Palm Resume', desc: 'Resumes the exact paused media set' },
+          { key: 'TWO_FINGERS', icon: '✌️', name: '2-Finger Swipe & 1:1 Scroll', desc: 'Controlled 1-step carousel swipe & 1:1 scroll' },
+          { key: 'THREE_FINGERS', icon: '🤟', name: '3-Finger Fast Flick', desc: 'High-velocity jump flick & 3.5x inertial scroll' },
+          { key: 'POINT_CURSOR', icon: '🎯', name: 'Smart Stabilized Air Cursor', desc: 'Point at camera for zero-shake cursor & pinch tap' },
+          { key: 'INDEX_FLICK', icon: '☝️', name: 'Standing Index Media Flick', desc: 'Upright index finger flick L/R skips or re-tracks' },
+        ];
+
+        el.settingsGestureToggles.innerHTML = '';
+        list.forEach((g) => {
+          const checked = state.config.enabledGestures[g.key];
+          const card = document.createElement('label');
+          card.className =
+            'flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-white/20 cursor-pointer transition';
+          card.innerHTML = `
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="text-lg shrink-0">${g.icon}</span>
+              <div class="min-w-0">
+                <span class="text-xs font-bold text-white block truncate">${g.name}</span>
+                <span class="text-[11px] text-slate-400 block truncate">${g.desc}</span>
+              </div>
+            </div>
+            <input type="checkbox" ${checked ? 'checked' : ''} class="w-4 h-4 accent-cyan-400 rounded cursor-pointer shrink-0" />
+          `;
+          card.querySelector('input').addEventListener('change', (e) => {
+            state.config.enabledGestures[g.key] = e.target.checked;
+          });
+          el.settingsGestureToggles.appendChild(card);
+        });
+      }
+
+      function syncSlidersFromConfig() {
+        const c = state.config;
+        el.cfgTwoFingerSpeed.value = c.twoFingerSpeed;
+        el.cfgTwoFingerSpeedVal.textContent = `${c.twoFingerSpeed.toFixed(1)}x`;
+        el.cfgThreeFingerMult.value = c.threeFingerMult;
+        el.cfgThreeFingerMultVal.textContent = `${c.threeFingerMult.toFixed(1)}x`;
+        el.cfgCursorStabilization.value = c.cursorStabilization;
+        el.cfgCursorStabilizationVal.textContent = `${Math.round(c.cursorStabilization * 100)}%`;
+        el.cfgMagnetRadius.value = c.magnetRadius;
+        el.cfgMagnetRadiusVal.textContent = `${c.magnetRadius} px`;
+        el.cfgPinchRatio.value = c.pinchRatioThreshold;
+        el.cfgPinchRatioVal.textContent = c.pinchRatioThreshold.toFixed(2);
+        el.cfgPointingZ.value = c.pointingZThreshold;
+        el.cfgPointingZVal.textContent = c.pointingZThreshold.toFixed(3);
+      }
+
+      function bindEvents() {
+        el.tabPlaygroundBtn.addEventListener('click', () => switchTab('playground'));
+        el.tabSettingsBtn.addEventListener('click', () => switchTab('settings'));
+        el.webcamToggleBtn.addEventListener('click', toggleHdWebcam);
+
+        el.quickSimBar.querySelectorAll('.sim-pill').forEach((btn) => {
+          btn.addEventListener('click', () => triggerSimulatorPill(btn.dataset.sim));
+        });
+
+        // Stage A: Piece Tabs & Touch/Mouse Swipe
+        document.querySelectorAll('.piece-tab-btn').forEach((btn) => {
+          btn.addEventListener('click', () => setCarouselPiece(Number(btn.dataset.piece), { fastFlick: false, source: 'Tab' }));
+        });
+
+        let dragStartX = null;
+        let dragStartTime = 0;
+        el.carouselViewport.addEventListener('mousedown', (e) => {
+          dragStartX = e.clientX;
+          dragStartTime = performance.now();
+        });
+        window.addEventListener('mouseup', (e) => {
+          if (dragStartX === null) return;
+          const dx = e.clientX - dragStartX;
+          const dt = Math.max(1, performance.now() - dragStartTime);
+          dragStartX = null;
+          if (Math.abs(dx) > 45) {
+            const isFast = Math.abs(dx) / dt > 1.1;
+            navigateCarousel(dx < 0 ? 1 : -1, isFast, isFast ? 'Fast Drag Flick' : 'Drag Swipe');
+          }
+        });
+        el.carouselViewport.addEventListener(
+          'touchstart',
+          (e) => {
+            if (e.touches[0]) {
+              dragStartX = e.touches[0].clientX;
+              dragStartTime = performance.now();
+            }
+          },
+          { passive: true }
+        );
+        el.carouselViewport.addEventListener('touchend', (e) => {
+          if (dragStartX === null || !e.changedTouches[0]) return;
+          const dx = e.changedTouches[0].clientX - dragStartX;
+          const dt = Math.max(1, performance.now() - dragStartTime);
+          dragStartX = null;
+          if (Math.abs(dx) > 40) {
+            const isFast = Math.abs(dx) / dt > 1.0;
+            navigateCarousel(dx < 0 ? 1 : -1, isFast, isFast ? 'Fast Touch Flick' : 'Touch Swipe');
+          }
+        });
+
+        // Spatial Canvas & Reactor Core interactions
+        el.spatialCanvas.addEventListener('mousemove', (e) => {
+          const r = el.spatialCanvas.getBoundingClientRect();
+          state.spatialCursor.x = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+          state.spatialCursor.y = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+          el.spatialCoordPill.textContent = `Field Vector: (${state.spatialCursor.x.toFixed(2)}, ${state.spatialCursor.y.toFixed(2)})`;
+        });
+        el.spatialCanvas.addEventListener('click', () => {
+          state.spatialCursor.pulse = 1.0;
+          synthAudio.blip(523.25, 783.99);
+        });
+        el.spawnSpatialPulseBtn.addEventListener('click', () => {
+          state.spatialCursor.pulse = 1.0;
+          synthAudio.blip(523.25, 783.99);
+        });
+        el.reactorBoostBtn.addEventListener('click', () => {
+          state.reactorEnergy = 1.0;
+          el.reactorStateBadge.textContent = 'Core Harmonic: 120.0 Hz (Boosted)';
+          synthAudio.playChord([261.63, 392.0, 523.25], 0.5);
+        });
+
+        // Stage B: Multi-Tap Arena, Magnetic Nodes, Slider & Hold Pad
+        el.multiTapArenaPad.addEventListener('click', (e) => handleArenaMultiTap(e.clientX, e.clientY));
+
+        document.querySelectorAll('.arena-node-btn').forEach((btn) => {
+          let clicks = 0;
+          btn.addEventListener('click', () => {
+            clicks++;
+            state.totalNodeHits++;
+            btn.querySelector('.node-count').textContent = `${clicks} click${clicks === 1 ? '' : 's'}`;
+            el.nodeHitsReadout.textContent = `Hits: ${state.totalNodeHits}`;
+            synthAudio.blip(493.88, 659.25);
+            updateHud('🧲', `Magnetic Target Clicked: ${btn.dataset.magnetLabel}`, 'NODE HIT', 1100);
+          });
+        });
+
+        el.resetArenaBtn.addEventListener('click', () => {
+          state.totalTaps = 0;
+          state.comboCount = 0;
+          state.lastTapTime = 0;
+          state.totalNodeHits = 0;
+          state.holdChargedCount = 0;
+          state.isChargingHold = false;
+          state.holdStartTime = 0;
+          state.scrollVelY = 0;
+          el.comboText.textContent = '0x Ready — Pinch or Tap Rapidly!';
+          el.totalTapsReadout.innerHTML = '0 <span class="text-base font-semibold text-slate-400">Taps</span>';
+          el.tapSpeedReadout.textContent = 'Interval: — ms • Zero-Cooldown Pinch Release';
+          el.comboDecayBar.style.width = '0%';
+          el.nodeHitsReadout.textContent = 'Hits: 0';
+          el.holdChargeCount.textContent = '0x Charged';
+          el.holdChargeBar.style.width = '0%';
+          el.holdChargeLabel.textContent = 'Hold Pinch (or Press) to Charge';
+          document.querySelectorAll('.arena-node-btn .node-count').forEach((span) => (span.textContent = '0 clicks'));
+        });
+
+        let draggingSlider = false;
+        el.arenaSliderTrack.addEventListener('mousedown', (e) => {
+          draggingSlider = true;
+          updateArenaSlider(e.clientX);
+        });
+        window.addEventListener('mousemove', (e) => {
+          if (draggingSlider) updateArenaSlider(e.clientX);
+        });
+        window.addEventListener('mouseup', () => {
+          draggingSlider = false;
+        });
+        el.arenaSliderTrack.addEventListener(
+          'touchstart',
+          (e) => {
+            draggingSlider = true;
+            if (e.touches[0]) updateArenaSlider(e.touches[0].clientX);
+          },
+          { passive: true }
+        );
+        el.arenaSliderTrack.addEventListener(
+          'touchmove',
+          (e) => {
+            if (draggingSlider && e.touches[0]) updateArenaSlider(e.touches[0].clientX);
+          },
+          { passive: true }
+        );
+        el.arenaSliderTrack.addEventListener('touchend', () => {
+          draggingSlider = false;
+        });
+
+        const beginCharge = () => {
+          state.isChargingHold = true;
+          state.holdStartTime = performance.now();
+        };
+        const endCharge = () => {
+          if (state.isChargingHold) {
+            state.isChargingHold = false;
+            el.holdChargeBar.style.width = '0%';
+            el.holdChargeLabel.textContent = 'Hold Pinch (or Press) to Charge';
+          }
+        };
+        el.holdChargePadBtn.addEventListener('mousedown', beginCharge);
+        el.holdChargePadBtn.addEventListener('touchstart', beginCharge, { passive: true });
+        window.addEventListener('mouseup', endCharge);
+        window.addEventListener('touchend', endCharge);
+
+        // Stage C: Dual Media Hub
+        el.playBothMediaBtn.addEventListener('click', () =>
+          setDualMediaState({ music: true, video: true }, { emoji: '▶', text: 'Playing BOTH Music & Video', tag: 'BOTH PLAYING' })
+        );
+        el.playMusicOnlyBtn.addEventListener('click', () =>
+          setDualMediaState({ music: true, video: false }, { emoji: '🎵', text: 'Playing Music Synth Only', tag: 'MUSIC ONLY' })
+        );
+        el.playVideoOnlyBtn.addEventListener('click', () =>
+          setDualMediaState({ music: false, video: true }, { emoji: '🎬', text: 'Playing Video Stream Only', tag: 'VIDEO ONLY' })
+        );
+        el.fistPauseSimBtn.addEventListener('click', () => executeFistPause('✊ Fist Pause Button'));
+        el.palmResumeSimBtn.addEventListener('click', () => executePalmResume('🖐️ Palm Resume Button'));
+
+        el.musicPlayToggleBtn.addEventListener('click', () => setDualMediaState({ music: !state.musicPlaying }));
+        el.videoPlayToggleBtn.addEventListener('click', () => setDualMediaState({ video: !state.videoPlaying }));
+
+        el.musicPrevTrackBtn.addEventListener('click', () => {
+          state.musicTrackIndex = (state.musicTrackIndex - 1 + MUSIC_TRACKS.length) % MUSIC_TRACKS.length;
+          state.musicElapsedSec = 0;
+          renderDualMediaUI();
+          if (state.musicPlaying) synthAudio.startLoop();
+        });
+        el.musicNextTrackBtn.addEventListener('click', () => {
+          state.musicTrackIndex = (state.musicTrackIndex + 1) % MUSIC_TRACKS.length;
+          state.musicElapsedSec = 0;
+          renderDualMediaUI();
+          if (state.musicPlaying) synthAudio.startLoop();
+        });
+        el.videoPrevSceneBtn.addEventListener('click', () => {
+          state.videoSceneIndex = (state.videoSceneIndex - 1 + VIDEO_SCENES.length) % VIDEO_SCENES.length;
+          state.videoElapsedSec = 0;
+          renderDualMediaUI();
+          renderStoryboardVideo();
+        });
+        el.videoNextSceneBtn.addEventListener('click', () => {
+          state.videoSceneIndex = (state.videoSceneIndex + 1) % VIDEO_SCENES.length;
+          state.videoElapsedSec = 0;
+          renderDualMediaUI();
+          renderStoryboardVideo();
+        });
+
+        // Stage D: Vertical Feed
+        el.verticalFeedList.addEventListener('scroll', syncFeedProgress, { passive: true });
+        el.feedScrollTopBtn.addEventListener('click', () => {
+          state.scrollVelY = 0;
+          el.verticalFeedList.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+
+        // Tab 2: Settings Sliders
+        el.cfgTwoFingerSpeed.addEventListener('input', (e) => {
+          state.config.twoFingerSpeed = parseFloat(e.target.value);
+          el.cfgTwoFingerSpeedVal.textContent = `${state.config.twoFingerSpeed.toFixed(1)}x`;
+        });
+        el.cfgThreeFingerMult.addEventListener('input', (e) => {
+          state.config.threeFingerMult = parseFloat(e.target.value);
+          el.cfgThreeFingerMultVal.textContent = `${state.config.threeFingerMult.toFixed(1)}x`;
+        });
+        el.cfgCursorStabilization.addEventListener('input', (e) => {
+          state.config.cursorStabilization = parseFloat(e.target.value);
+          el.cfgCursorStabilizationVal.textContent = `${Math.round(state.config.cursorStabilization * 100)}%`;
+        });
+        el.cfgMagnetRadius.addEventListener('input', (e) => {
+          state.config.magnetRadius = parseInt(e.target.value, 10);
+          el.cfgMagnetRadiusVal.textContent = `${state.config.magnetRadius} px`;
+        });
+        el.cfgPinchRatio.addEventListener('input', (e) => {
+          state.config.pinchRatioThreshold = parseFloat(e.target.value);
+          el.cfgPinchRatioVal.textContent = cToFixed(state.config.pinchRatioThreshold, 2);
+        });
+        el.cfgPointingZ.addEventListener('input', (e) => {
+          state.config.pointingZThreshold = parseFloat(e.target.value);
+          el.cfgPointingZVal.textContent = cToFixed(state.config.pointingZThreshold, 3);
+        });
+
+        el.resetFactorySettingsBtn.addEventListener('click', () => {
+          state.config = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+          syncSlidersFromConfig();
+          renderGestureTogglesUI();
+          updateHud('↺', 'Settings Restored to Factory Defaults', 'RESET', 1300);
+        });
+
+        // PiP Zoom, Collapse & Drag
+        el.pipZoomBtn.addEventListener('click', () => {
+          state.pipExpanded = !state.pipExpanded;
+          el.pipWidget.classList.toggle('w-72', !state.pipExpanded);
+          el.pipWidget.classList.toggle('w-[26rem]', state.pipExpanded);
+          el.pipZoomBtn.textContent = state.pipExpanded ? '1.5x' : '1x';
+        });
+
+        el.pipCollapseBtn.addEventListener('click', () => {
+          state.pipCollapsed = !state.pipCollapsed;
+          el.pipViewport.classList.toggle('hidden', state.pipCollapsed);
+          el.pipChevronIcon.classList.toggle('rotate-180', state.pipCollapsed);
+        });
+
+        let draggingPip = false;
+        let pipOffsetX = 0;
+        let pipOffsetY = 0;
+        const startPipDrag = (cx, cy) => {
+          draggingPip = true;
+          const r = el.pipWidget.getBoundingClientRect();
+          pipOffsetX = cx - r.left;
+          pipOffsetY = cy - r.top;
+          el.pipWidget.style.right = 'auto';
+          el.pipWidget.style.bottom = 'auto';
+          el.pipWidget.style.left = `${r.left}px`;
+          el.pipWidget.style.top = `${r.top}px`;
+        };
+        const movePipDrag = (cx, cy) => {
+          if (!draggingPip) return;
+          const maxX = window.innerWidth - el.pipWidget.offsetWidth - 8;
+          const maxY = window.innerHeight - el.pipWidget.offsetHeight - 8;
+          el.pipWidget.style.left = `${Math.max(8, Math.min(maxX, cx - pipOffsetX))}px`;
+          el.pipWidget.style.top = `${Math.max(8, Math.min(maxY, cy - pipOffsetY))}px`;
+        };
+
+        el.pipDragBar.addEventListener('mousedown', (e) => {
+          if (!e.target.closest('button')) startPipDrag(e.clientX, e.clientY);
+        });
+        window.addEventListener('mousemove', (e) => movePipDrag(e.clientX, e.clientY));
+        window.addEventListener('mouseup', () => {
+          draggingPip = false;
+        });
+        el.pipDragBar.addEventListener(
+          'touchstart',
+          (e) => {
+            if (!e.target.closest('button') && e.touches[0]) startPipDrag(e.touches[0].clientX, e.touches[0].clientY);
+          },
+          { passive: true }
+        );
+        window.addEventListener(
+          'touchmove',
+          (e) => {
+            if (draggingPip && e.touches[0]) movePipDrag(e.touches[0].clientX, e.touches[0].clientY);
+          },
+          { passive: true }
+        );
+        window.addEventListener('touchend', () => {
+          draggingPip = false;
+        });
+      }
+
+      function cToFixed(val, digits) {
+        return Number(val).toFixed(digits);
+      }
+
+      // =========================================================================
+      // 16. BACKGROUND EQUALIZER & TIMELINE TIMERS + INIT
+      // =========================================================================
+      function startBackgroundTimers() {
+        setInterval(() => {
+          const bars = el.musicEqualizer.children;
+          if (state.musicPlaying) {
+            const t = performance.now() / 120;
+            for (let i = 0; i < bars.length; i++) {
+              const h = Math.min(100, Math.max(15, Math.round((Math.sin(t + i * 0.55) * 0.35 + 0.5 + Math.random() * 0.3) * 90)));
+              bars[i].style.height = `${h}%`;
+            }
+          } else {
+            for (let i = 0; i < bars.length; i++) {
+              bars[i].style.height = '15%';
+            }
+          }
+        }, 100);
+
+        setInterval(() => {
+          let updated = false;
+          if (state.musicPlaying) {
+            const track = MUSIC_TRACKS[state.musicTrackIndex];
+            state.musicElapsedSec = (state.musicElapsedSec + 1) % track.duration;
+            updated = true;
+          }
+          if (state.videoPlaying) {
+            state.videoElapsedSec = (state.videoElapsedSec + 1) % 120;
+            updated = true;
+          }
+          if (updated) renderDualMediaUI();
+        }, 1000);
+      }
+
+      function initStudio4() {
+        initHarmonicPads();
+        initMusicEqualizerBars();
+        renderDualMediaUI();
+        renderStoryboardVideo();
+        initVerticalFeed();
+        renderGestureTogglesUI();
+        syncSlidersFromConfig();
+        bindEvents();
+        startBackgroundTimers();
+        requestAnimationFrame(masterRenderLoop);
+        if (window.UNI_HEADLESS) document.body.classList.add('uni-headless');
+        if (window.UNI_AUTOSTART) setTimeout(() => { try { toggleHdWebcam(); } catch (e) { UniBridge.status('error:' + e); } }, 350);
+        UniBridge.status('ready');
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initStudio4);
+      } else {
+        initStudio4();
+      }
+    })();
+  </script>
+</body>
+</html>

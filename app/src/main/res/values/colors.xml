@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="uni_bg">#FF04060F</color>
+    <color name="uni_bg2">#FF0A1230</color>
+    <color name="uni_accent">#FF6C8CFF</color>
+    <color name="transparent">#00000000</color>
+</resources>

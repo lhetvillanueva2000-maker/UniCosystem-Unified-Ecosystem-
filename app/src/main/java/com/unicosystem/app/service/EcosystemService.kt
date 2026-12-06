@@ -1,0 +1,187 @@
+package com.unicosystem.app.service
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+import com.unicosystem.app.core.Diag
+import com.unicosystem.app.core.Notif
+import com.unicosystem.app.core.Perms
+import com.unicosystem.app.core.Prefs
+import com.unicosystem.app.core.formatBytes
+import com.unicosystem.app.core.net.Hub
+import com.unicosystem.app.core.net.PendingPair
+import com.unicosystem.app.feature.clipboard.ClipboardSync
+import com.unicosystem.app.feature.display.DisplayController
+import com.unicosystem.app.feature.files.FileTransfer
+import com.unicosystem.app.feature.files.RemoteFiles
+import com.unicosystem.app.feature.files.TransferState
+import com.unicosystem.app.feature.gestures.GestureService
+import com.unicosystem.app.feature.island.IslandController
+import com.unicosystem.app.feature.screen.ScreenHost
+import com.unicosystem.app.feature.screen.ScreenViewer
+import com.unicosystem.app.ui.MainActivity
+
+/** The always-on heart of the app: owns the hub and starts / stops every feature. */
+class EcosystemService : Service() {
+    companion object {
+        const val ACTION_STOP = "uni.eco.stop"
+        @Volatile var running = false
+            private set
+
+        fun start(ctx: Context) {
+            try { ctx.startForegroundService(Intent(ctx, EcosystemService::class.java)) } catch (t: Throwable) { Diag.err("service", "start", t) }
+        }
+
+        fun stop(ctx: Context) { ctx.stopService(Intent(ctx, EcosystemService::class.java)) }
+
+        /** Re-apply module switches (called from the UI when something is toggled). */
+        fun syncModules(ctx: Context) {
+            if (!running) return
+            IslandController.start(ctx)
+            if (!Prefs.moduleOn(Prefs.Module.ISLAND, false)) IslandController.stop()
+            if (Prefs.moduleOn(Prefs.Module.OFFSCREEN, false)) { if (!GestureService.running) GestureService.start(ctx) } else if (GestureService.running) GestureService.stop(ctx)
+        }
+    }
+
+    private var lastPeerIds = emptySet<String>()
+    private var lastBatteryPush = 0L
+
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            val now = System.currentTimeMillis()
+            if (now - lastBatteryPush > 60_000) { lastBatteryPush = now; Hub.pushState() }
+        }
+    }
+
+    private val hubListener = object : Hub.Listener {
+        override fun onPeersChanged() {
+            val ids = Hub.peers().map { it.peerId }.toSet()
+            for (id in ids - lastPeerIds) Hub.link(id)?.let { IslandController.eco("Linked", it.peerName) }
+            lastPeerIds = ids
+            refreshNotification()
+        }
+
+        override fun onPairPrompt(p: PendingPair) {
+            if (!MainActivity.visible) {
+                val pi = PendingIntent.getActivity(
+                    this@EcosystemService, 11, Intent(this@EcosystemService, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                val n = Notif.builder(this@EcosystemService, Notif.CH_ALERT)
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentTitle("Pair with ${p.link.peerName}?")
+                    .setContentText("Code ${p.code}. Open UniCosystem and check it matches.")
+                    .setContentIntent(pi).setAutoCancel(true).build()
+                Notif.notify(this@EcosystemService, Notif.ID_ALERT_BASE + 2, n)
+            }
+        }
+    }
+
+    private val fileListener = object : FileTransfer.Listener {
+        private val lastProgress = HashMap<Long, Long>()
+        override fun onTransfer(t: TransferState) {
+            if (t.outgoing || t.purpose != FileTransfer.PURPOSE_SAVE) return
+            val id = Notif.ID_TRANSFER_BASE + (t.id % 500).toInt()
+            if (t.finished) {
+                lastProgress.remove(t.id)
+                if (t.failed) { Notif.cancel(this@EcosystemService, id); return }
+                val open = FileTransfer.openIntent(t)
+                val b = Notif.builder(this@EcosystemService, Notif.CH_TRANSFER)
+                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setContentTitle("Received ${t.name}")
+                    .setContentText("From ${t.peerName} · ${formatBytes(t.size)}")
+                    .setAutoCancel(true)
+                if (open != null) b.setContentIntent(PendingIntent.getActivity(this@EcosystemService, id, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                Notif.notify(this@EcosystemService, id, b.build())
+                IslandController.eco("Received", t.name) { open?.let { startActivity(it) } }
+                return
+            }
+            val now = System.currentTimeMillis()
+            if (now - (lastProgress[t.id] ?: 0L) < 400) return
+            lastProgress[t.id] = now
+            val n = Notif.builder(this@EcosystemService, Notif.CH_TRANSFER)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle("Receiving ${t.name}")
+                .setContentText("From ${t.peerName}")
+                .setProgress(100, if (t.size > 0) (t.done * 100 / t.size).toInt() else 0, t.size <= 0)
+                .setOngoing(true).setOnlyAlertOnce(true).build()
+            Notif.notify(this@EcosystemService, id, n)
+        }
+    }
+
+    override fun onBind(i: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            Prefs.set("hubEnabled", false)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        try {
+            val types = if (android.os.Build.VERSION.SDK_INT >= 34)
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            else ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            startForeground(Notif.ID_SERVICE, notification(), types)
+        } catch (t: Throwable) {
+            Diag.err("service", "startForeground", t)
+            stopSelf(); return START_NOT_STICKY
+        }
+        if (!running) boot()
+        return START_STICKY
+    }
+
+    private fun boot() {
+        running = true
+        Prefs.set("hubEnabled", true)
+        Hub.start(this)
+        Hub.listeners.add(hubListener)
+        ClipboardSync.start(this)
+        FileTransfer.start(this)
+        FileTransfer.listeners.add(fileListener)
+        RemoteFiles.start(this)
+        ScreenHost.start(this)
+        ScreenViewer.start(this)
+        DisplayController.start(this)
+        try { registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) } catch (_: Throwable) {}
+        if (Prefs.moduleOn(Prefs.Module.ISLAND, false)) IslandController.start(this)
+        if (Prefs.moduleOn(Prefs.Module.OFFSCREEN, false) && Perms.camera(this)) GestureService.start(this)
+        Diag.log("service", "ecosystem running")
+    }
+
+    private fun notification(): Notification {
+        val n = Hub.peers().size
+        val open = PendingIntent.getActivity(this, 10, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val stop = PendingIntent.getService(this, 12, Intent(this, EcosystemService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        return Notif.builder(this, Notif.CH_SERVICE)
+            .setSmallIcon(android.R.drawable.ic_menu_share)
+            .setContentTitle("UniCosystem")
+            .setContentText(if (n == 0) "Looking for your devices" else "$n device${if (n == 1) "" else "s"} linked")
+            .setContentIntent(open)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            .build()
+    }
+
+    private fun refreshNotification() {
+        Notif.notify(this, Notif.ID_SERVICE, notification())
+    }
+
+    override fun onDestroy() {
+        running = false
+        Hub.listeners.remove(hubListener)
+        FileTransfer.listeners.remove(fileListener)
+        try { unregisterReceiver(batteryReceiver) } catch (_: Throwable) {}
+        DisplayController.stop()
+        ClipboardSync.stop()
+        IslandController.stop()
+        GestureService.stop(this)
+        Hub.stop()
+        super.onDestroy()
+    }
+}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">UniCosystem</string>
+    <string name="a11y_description">Lets UniCosystem perform taps, swipes and system actions (Back, Home, Recents) for remote control of this device from your other devices and for air gestures. It never reads what is on your screen.</string>
+    <string name="listener_description">Lets the Dynamic Island show your notifications and media controls.</string>
+    <string name="tile_label">UniCosystem</string>
+    <string name="share_label">UniCosystem</string>
+    <string name="fgs_special_use_reason">Keeps an encrypted local connection to your own devices and draws the optional Dynamic Island overlay.</string>
+</resources>

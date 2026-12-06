@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Uni" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/uni_bg</item>
+        <item name="android:colorBackground">@color/uni_bg</item>
+        <item name="android:statusBarColor">@color/transparent</item>
+        <item name="android:navigationBarColor">@color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:colorAccent">@color/uni_accent</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+
+    <!-- Launch theme; Android 12+ adds the animated system splash in values-v31 -->
+    <style name="Theme.Uni.Splash" parent="Theme.Uni" />
+
+    <!-- See-through window used by the share sheet and permission prompts -->
+    <style name="Theme.Uni.Overlay" parent="Theme.Uni">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowShowWallpaper">false</item>
+    </style>
+
+    <!-- Pure black for AOD and the fingerprint helper (OLED friendly) -->
+    <style name="Theme.Uni.Black" parent="Theme.Uni">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:colorBackground">@android:color/black</item>
+    </style>
+</resources>

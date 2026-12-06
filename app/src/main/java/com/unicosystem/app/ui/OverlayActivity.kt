@@ -1,0 +1,66 @@
+package com.unicosystem.app.ui
+
+import android.app.Activity
+import android.graphics.Canvas
+import android.os.Bundle
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import com.unicosystem.app.core.dp
+import com.unicosystem.app.core.dpi
+import com.unicosystem.app.ui.kit.GlassPanel
+import com.unicosystem.app.ui.kit.Insets
+import com.unicosystem.app.ui.kit.Theme
+import com.unicosystem.app.ui.kit.vbox
+
+/** Base for small see-through windows (share sheet, permission prompts): a glass panel on a dim scrim. */
+abstract class OverlayActivity : Activity() {
+    protected lateinit var root: FrameLayout
+    protected lateinit var panel: GlassPanel
+    protected lateinit var body: android.widget.LinearLayout
+    protected var dismissOnScrim = true
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        window.setDecorFitsSystemWindows(false)
+        window.setBackgroundDrawableResource(android.R.color.transparent)
+        root = object : FrameLayout(this) {
+            override fun dispatchDraw(c: Canvas) {
+                c.drawColor(Theme.withAlpha(0xFF000000.toInt(), 0.52f))
+                super.dispatchDraw(c)
+            }
+        }
+        root.setWillNotDraw(false)
+        root.setOnApplyWindowInsetsListener { _, ins ->
+            val bars = ins.getInsets(android.view.WindowInsets.Type.systemBars())
+            Insets.top = bars.top; Insets.bottom = bars.bottom
+            (panel.layoutParams as FrameLayout.LayoutParams).bottomMargin = 12.dpi + bars.bottom
+            panel.requestLayout()
+            ins
+        }
+        root.setOnTouchListener { _, e ->
+            if (dismissOnScrim && e.actionMasked == MotionEvent.ACTION_UP) finish()
+            true
+        }
+        panel = GlassPanel(this).apply { cornerDp = 34f; density = 2.2f; setOnTouchListener { _, _ -> true } }
+        body = vbox().apply { setPadding(24.dpi, 24.dpi, 24.dpi, 24.dpi) }
+        panel.addView(body, FrameLayout.LayoutParams(-1, -2))
+        val lp = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
+        lp.setMargins(12.dpi, 0, 12.dpi, 12.dpi)
+        root.addView(panel, lp)
+        setContentView(root)
+        panel.translationY = 600f
+        panel.alpha = 0f
+        panel.post {
+            panel.animate().translationY(0f).alpha(1f).setDuration(if (Theme.liquid) 520 else 320)
+                .setInterpolator(if (Theme.liquid) android.view.animation.OvershootInterpolator(0.9f) else android.view.animation.DecelerateInterpolator(2f)).start()
+        }
+    }
+
+    override fun finish() {
+        super.finish()
+        overridePendingTransition(0, android.R.anim.fade_out)
+    }
+}
