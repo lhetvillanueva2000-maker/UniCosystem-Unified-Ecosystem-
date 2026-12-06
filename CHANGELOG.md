@@ -103,7 +103,9 @@ device's apps as a window here; it asks on that device first.
 
 ## 1.0.0
 
-The first release. See the [v1.0.0 release notes](../../releases/tag/v1.0.0) for the full list of
-what the app does — clipboard, screen sharing with touch control, file sharing, air gestures, the
+The first release. Its APK is hosted on
+[MediaFire](https://www.mediafire.com/file/bv8dq43reen4oz2/UniCosystem-Project.apk/file) — the
+original first build, not a rebuild. See [`docs/release-notes/v1.0.0.md`](docs/release-notes/v1.0.0.md)
+for the full list of what the app does — clipboard, screen sharing with touch control, file sharing, air gestures, the
 always-on display, the fingerprint target and the Dynamic Island, with local end-to-end encrypted
 links between devices.

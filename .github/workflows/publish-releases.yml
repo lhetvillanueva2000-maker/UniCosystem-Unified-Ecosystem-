@@ -29,15 +29,19 @@ jobs:
           - tag: v1.0.0
             sha: 56c0ddfcbb4ee8bb46e214f1fb33b0be39a0cc59
             title: "UniCosystem 1.0.0 — the first release"
+            apk: "no"      # its APK is the original build, hosted on MediaFire
           - tag: v2.0.0
             sha: 603fb4860a270918db77ee296365325978bedacd
             title: "UniCosystem 2.0.0 — tablets, remote control, voice"
+            apk: "yes"
           - tag: v2.1.0
             sha: ce19c4a8a0b8c39a9704b18881098813cd6d6437
             title: "UniCosystem 2.1.0 — new island, wake phrase, grab to share"
+            apk: "yes"
           - tag: v2.2.0
             sha: 6864f98fb93d0a4276a6c42b057c984cf2d66eda
             title: "UniCosystem 2.2.0 — links that open, app windows, shortcuts"
+            apk: "yes"
 
     steps:
       - name: Check out the default branch (holds the release notes)
@@ -58,21 +62,21 @@ jobs:
           fi
 
       - name: Check out this version's source
-        if: steps.check.outputs.exists == 'false'
+        if: steps.check.outputs.exists == 'false' && matrix.apk == 'yes'
         uses: actions/checkout@v4
         with:
           ref: ${{ matrix.sha }}
           path: src
 
       - name: Set up JDK 17
-        if: steps.check.outputs.exists == 'false'
+        if: steps.check.outputs.exists == 'false' && matrix.apk == 'yes'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Build the APK
-        if: steps.check.outputs.exists == 'false'
+        if: steps.check.outputs.exists == 'false' && matrix.apk == 'yes'
         continue-on-error: true
         working-directory: src
         run: |
@@ -100,7 +104,7 @@ jobs:
           if [ -f "$APK" ]; then
             ARGS+=("$APK")
           else
-            echo "::warning::The APK for $TAG did not build, so the release goes out without it."
+            echo "No APK is attached to $TAG (its download is linked from the notes instead)."
           fi
 
           NOTES="notes/docs/release-notes/${TAG}.md"

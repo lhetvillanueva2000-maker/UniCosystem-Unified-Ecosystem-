@@ -17,15 +17,20 @@ hotspot, end-to-end encrypted. There is no account, no server, no cloud, and not
 
 ## Download
 
-Every version is on the [**Releases**](../../releases) page with its APK. Install the **same version
-on every device** you want to link — an older one can't understand the newer messages.
+Install the **same version on every device** you want to link — an older one can't understand the
+newer messages. **Start with 2.2.0** unless you have a reason not to.
 
-| Version | What it adds | |
+| Version | What it adds | Download |
 |---|---|---|
-| **2.2.0** | Shared links open, app windows you can throw to another device, shortcuts / widgets / tiles | [Get it](../../releases/tag/v2.2.0) |
-| 2.1.0 | New island engine, wake phrase for voice, grab-to-share | [Get it](../../releases/tag/v2.1.0) |
-| 2.0.0 | Tablet layout, remote control of 32 things, voice gestures | [Get it](../../releases/tag/v2.0.0) |
-| 1.0.0 | The first release — the whole feature list is written out there | [Get it](../../releases/tag/v1.0.0) |
+| **2.2.0** | Shared links open, app windows you can throw to another device, shortcuts / widgets / tiles | [Release page](../../releases/tag/v2.2.0) |
+| 2.1.0 | New island engine, wake phrase for voice, grab-to-share | [Release page](../../releases/tag/v2.1.0) |
+| 2.0.0 | Tablet layout, remote control of 32 things, voice gestures | [Release page](../../releases/tag/v2.0.0) |
+| 1.0.0 | The first release — the whole feature list is written out in its notes | [MediaFire](https://www.mediafire.com/file/bv8dq43reen4oz2/UniCosystem-Project.apk/file) · [notes](docs/release-notes/v1.0.0.md) |
+
+2.0.0, 2.1.0 and 2.2.0 have their APK attached to the [**Releases**](../../releases) page.
+**Version 1.0.0's APK is hosted on MediaFire** — it's the original first build of the project, kept
+as it was rather than rebuilt, and its full feature list is in
+[`docs/release-notes/v1.0.0.md`](docs/release-notes/v1.0.0.md).
 
 Short version of each change is in [`CHANGELOG.md`](CHANGELOG.md), and the full notes for every
 version are in [`docs/release-notes/`](docs/release-notes).
