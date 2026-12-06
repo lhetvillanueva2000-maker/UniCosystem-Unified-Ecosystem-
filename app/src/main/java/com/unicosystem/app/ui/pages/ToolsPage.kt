@@ -22,7 +22,6 @@ import com.unicosystem.app.core.Prefs
 import com.unicosystem.app.core.Ui
 import com.unicosystem.app.core.dpi
 import com.unicosystem.app.core.net.Hub
-import com.unicosystem.app.feature.clipboard.ClipHistory
 import com.unicosystem.app.feature.remote.Category
 import com.unicosystem.app.feature.remote.Feature
 import com.unicosystem.app.feature.remote.Features
@@ -45,7 +44,7 @@ import com.unicosystem.app.ui.kit.Theme
 import com.unicosystem.app.ui.kit.add
 
 /**
- * Tools tab: the full 32-feature catalogue with an honest per-device label for each
+ * Tools tab: the full feature catalogue with an honest per-device label for each
  * (Supported / Limited / Experimental / Unavailable), the reason, a fix button and the
  * ALLOW / ASK / NEVER policy for things other devices can do here.
  */
@@ -184,7 +183,15 @@ class ToolsPage(ctx: Context) : Page(ctx) {
         val out = ArrayList<View>()
         fun open(t: String, a: () -> Unit) { out.add(GlassButton(ctx, t, primary = true) { host.sheets.dismiss(); Ui.post(a) }) }
         when (f.id) {
-            "clip_history" -> open("Open clipboard history") { clipSheet() }
+            "clip_history" -> open("Open clipboard history") { host.push(ClipboardPage(ctx)) }
+            "notif_center" -> open("Open the Alerts tab") { host.selectTab(MainActivity.TAB_ALERTS) }
+            "handoff" -> {
+                val ho = com.unicosystem.app.feature.handoff.Handoff
+                out.add(ctx.switchRow(Icon.LINK, "Web pages", "The page open in your browser", ho.shareWeb) { ho.shareWeb = it })
+                out.add(ctx.switchRow(Icon.MUSIC, "Music and video", "What's playing, and where you were in it", ho.shareMedia) { ho.shareMedia = it })
+                out.add(ctx.switchRow(Icon.PEN, "Notes", "The note you're typing in a notes app", ho.shareNotes) { ho.shareNotes = it })
+                out.add(ctx.switchRow(Icon.ISLAND, "Ask on the island", "\"Continue on this device?\" when you pick up another device. Off: only listed on Home", ho.offer) { ho.offer = it })
+            }
             "battery" -> open("Open battery dashboard") { batterySheet() }
             "link_monitor" -> open("Open link monitor") { monitorSheet() }
             "info" -> open("Open device report") { host.selectTab(MainActivity.TAB_CONTROL) }
@@ -196,38 +203,20 @@ class ToolsPage(ctx: Context) : Page(ctx) {
                 if (f.id == "air_remote") out.add(GlassButton(ctx, "Which device gestures control") { host.sheets.dismiss(); Ui.post { targetSheet() } })
             }
             "aod", "udf" -> open("Open display settings") { host.push(DisplayPage(ctx)) }
-            "screen", "browse", "find", "remote_camera", "media_remote", "remote_keyboard", "touchpad", "remote_screenshot", "lock",
+            "find" -> open("Open Find my devices") { host.push(FindPage(ctx)) }
+            "app_window" -> open("Open app windows") { host.push(WindowsPage(ctx)) }
+            "shortcuts" -> open("Open shortcuts") { host.push(ShortcutsPage(ctx)) }
+            "share_in" -> {
+                val sh = com.unicosystem.app.feature.files.Shared
+                out.add(ctx.switchRow(Icon.LINK, "Open shared things automatically", "Off: links and videos get an Open button. Text is always just copied", sh.autoOpen) { sh.autoOpen = it })
+                out.add(ctx.switchRow(Icon.SCREEN, "Play on the device that shared it", "It runs there and only shows here (needs Shizuku there)", sh.playOnSender) { sh.playOnSender = it })
+            }
+            "screen", "browse", "remote_camera", "media_remote", "remote_keyboard", "touchpad", "remote_screenshot", "lock",
             "toggles", "apps", "wake", "intercom", "open_link", "call_relay" -> open("Use it on another device") { host.selectTab(MainActivity.TAB_CONTROL) }
             "files" -> open("Send files now") { pickDevice(ctx, host, "Send files to") { host.pickFiles(it) } }
             "notif_mirror" -> out.add(ctx.switchRow(Icon.BELL, "Show notifications from my other devices", null, Prefs.bool("mirror_receive", true)) { Prefs.set("mirror_receive", it) })
         }
         return out
-    }
-
-    private fun clipSheet() {
-        val s = SheetLayer.body(ctx)
-        s.add(heading("Clipboard history"), bottom = 4)
-        s.add(caption("Tap a clip to copy it again. Kept on this device only."), bottom = 12)
-        val items = ClipHistory.all()
-        val col = vbox()
-        if (items.isEmpty()) col.add(body("Nothing yet. Copy something and send it to another device."))
-        for (it in items) {
-            val r = GlassRow(ctx, Icon.CLIPBOARD, it.text.take(140).replace('\n', ' '), "${it.source} · ${DateUtils.getRelativeTimeSpanString(it.time)}")
-            r.titleView.maxLines = 3
-            r.pressable = true
-            r.setOnClickListener { _ ->
-                (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("UniCosystem", it.text))
-                host.toast("Copied")
-            }
-            col.add(r, bottom = 8)
-        }
-        val sv = ScrollView(ctx); sv.addView(col)
-        s.add(sv, h = (ctx.resources.displayMetrics.heightPixels * 0.5f).toInt(), bottom = 10)
-        val row = hbox()
-        row.add(ctx.switchRow(null, "Keep history", null, Prefs.bool("clip_history_on", true)) { Prefs.set("clip_history_on", it) }, w = 0, weight = 1f, right = 8)
-        row.add(GlassButton(ctx, "Clear") { ClipHistory.clear(); host.sheets.dismiss(); host.toast("Cleared") })
-        s.add(row)
-        host.sheets.show(s)
     }
 
     private fun batterySheet() {

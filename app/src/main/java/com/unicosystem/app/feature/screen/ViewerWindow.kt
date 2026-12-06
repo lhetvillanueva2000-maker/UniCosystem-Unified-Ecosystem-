@@ -26,7 +26,14 @@ import com.unicosystem.app.ui.kit.label
  * The floating remote-screen window: title bar (drag, fit, snap, tile, files, close), video,
  * navigation keys and a resize grip.
  */
-class ViewerWindow(ctx: Context, title: String, private val controlOn: Boolean) : LinearLayout(ctx) {
+class ViewerWindow(
+    ctx: Context,
+    title: String,
+    private val controlOn: Boolean,
+    /** Custom buttons under the video (icon, code passed to [Listener.onNav]); null = Back/Home/Recents/Notifications. */
+    navItems: List<Pair<Icon, Int>>? = null,
+    showFiles: Boolean = true
+) : LinearLayout(ctx) {
     interface Listener {
         fun onSurface(st: SurfaceTexture)
         fun onSurfaceGone()
@@ -43,6 +50,8 @@ class ViewerWindow(ctx: Context, title: String, private val controlOn: Boolean) 
         fun onFocus()
         /** Bring this window in front of the other viewer windows (title bar tap / drag end). */
         fun onRaise() {}
+        /** The title bar was let go after a drag (app windows use this to detect "dragged off the edge"). */
+        fun onDragEnd() {}
     }
 
     /**
@@ -82,7 +91,7 @@ class ViewerWindow(ctx: Context, title: String, private val controlOn: Boolean) 
         tileBtn = btn(ctx, Icon.GRID) { listener?.onTile() }
         tileBtn.visibility = GONE
         bar.addView(tileBtn, LayoutParams(34.dpi, 36.dpi))
-        if (Prefs.moduleOn(Prefs.Module.FILES, true)) bar.addView(btn(ctx, Icon.FILES) { listener?.onFiles() }, LayoutParams(34.dpi, 36.dpi))
+        if (showFiles && Prefs.moduleOn(Prefs.Module.FILES, true)) bar.addView(btn(ctx, Icon.FILES) { listener?.onFiles() }, LayoutParams(34.dpi, 36.dpi))
         bar.addView(btn(ctx, Icon.CLOSE) { listener?.onClose() }, LayoutParams(36.dpi, 36.dpi))
         col.addView(bar, LayoutParams(-1, 40.dpi))
         attachDrag(bar)
@@ -101,10 +110,9 @@ class ViewerWindow(ctx: Context, title: String, private val controlOn: Boolean) 
 
         if (controlOn) {
             val nav = LinearLayout(ctx).apply { gravity = Gravity.CENTER }
-            nav.addView(btn(ctx, Icon.BACK) { listener?.onNav(InputInjector.NAV_BACK) }, LayoutParams(0, 38.dpi, 1f))
-            nav.addView(btn(ctx, Icon.SQUARE) { listener?.onNav(InputInjector.NAV_HOME) }, LayoutParams(0, 38.dpi, 1f))
-            nav.addView(btn(ctx, Icon.RECENTS) { listener?.onNav(InputInjector.NAV_RECENTS) }, LayoutParams(0, 38.dpi, 1f))
-            nav.addView(btn(ctx, Icon.BELL) { listener?.onNav(InputInjector.NAV_NOTIFICATIONS) }, LayoutParams(0, 38.dpi, 1f))
+            val items = navItems ?: listOf(Icon.BACK to InputInjector.NAV_BACK, Icon.SQUARE to InputInjector.NAV_HOME,
+                Icon.RECENTS to InputInjector.NAV_RECENTS, Icon.BELL to InputInjector.NAV_NOTIFICATIONS)
+            for ((icon, code) in items) nav.addView(btn(ctx, icon) { listener?.onNav(code) }, LayoutParams(0, 38.dpi, 1f))
             col.addView(nav, LayoutParams(-1, 40.dpi))
             navRow = nav
         } else {
@@ -198,7 +206,7 @@ class ViewerWindow(ctx: Context, title: String, private val controlOn: Boolean) 
                     listener?.onMove((e.rawX - lx).toInt(), (e.rawY - ly).toInt()); lx = e.rawX; ly = e.rawY; true
                 }
                 // raise only once the finger is up, so the drag itself is never interrupted
-                MotionEvent.ACTION_UP -> { listener?.onRaise(); true }
+                MotionEvent.ACTION_UP -> { listener?.onRaise(); listener?.onDragEnd(); true }
                 else -> true
             }
         }

@@ -12,6 +12,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.unicosystem.app.core.Prefs
 import com.unicosystem.app.core.Ui
 import com.unicosystem.app.core.dp
 import com.unicosystem.app.core.dpi
@@ -169,8 +170,7 @@ class ControlPage(ctx: Context) : Page(ctx) {
         g.addView(tile(l, Icon.SCREENSHOT, "Screenshot", "remote_screenshot") { say("Asking ${l.peerName}…"); Remote.requestSimple(l, "remote_screenshot", "take", say = ::say) })
         g.addView(tile(l, Icon.LOCK, "Lock", "lock") { Remote.requestSimple(l, "lock", "now", say = ::say) })
         g.addView(tile(l, Icon.BRIGHTNESS, "Wake", "wake") { Remote.requestSimple(l, "wake", "now", say = ::say) })
-        g.addView(tile(l, Icon.KEYBOARD, "Keyboard", "remote_keyboard") { keyboardSheet(l) })
-        g.addView(tile(l, Icon.CURSOR, "Touchpad", "touchpad") { touchpadSheet(l) })
+        g.addView(tile(l, Icon.KEYBOARD, "Keyboard and mouse", "touchpad") { inputSheet(l) })
         g.addView(tile(l, Icon.LINK, "Open link", "open_link") { linkSheet(l) })
         g.addView(tile(l, Icon.APPS, "Apps", "apps") { appsSheet(l) })
         g.addView(tile(l, Icon.MIC, "Intercom", "intercom") { intercomSheet(l) })
@@ -276,43 +276,70 @@ class ControlPage(ctx: Context) : Page(ctx) {
             }
         }
         s.add(loc, bottom = 10)
+        s.add(GlassButton(ctx, "Map, lost mode and offline devices") { host.sheets.dismiss(); Ui.post { host.push(FindPage(ctx)) } }, bottom = 10)
         s.add(status)
         host.sheets.show(s)
     }
 
-    private fun keyboardSheet(l: PeerLink) {
-        val s = sheet("Type on ${l.peerName}", "Tap a text box on ${l.peerName} first. Each line you send is typed there.")
-        val f = GlassField(ctx, "Type here…", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE)
-        s.add(f, bottom = 10)
-        fun send() {
-            val t = f.edit.text.toString()
-            if (t.isEmpty()) return
-            Remote.request(l, "remote_keyboard", "type", JSONObject().put("text", t)) { r -> if (!r.ok) say(r.message) }
-            f.edit.setText("")
-        }
-        f.edit.setOnEditorActionListener { _, _, _ -> send(); true }
-        val row = hbox()
-        row.add(GlassButton(ctx, "Send", primary = true) { send() }, w = 0, weight = 1.4f, right = 6)
-        row.add(GlassButton(ctx, "⌫") { Remote.request(l, "remote_keyboard", "key", JSONObject().put("key", "backspace")) { r -> if (!r.ok) say(r.message) } }, w = 0, weight = 1f, right = 6)
-        row.add(GlassButton(ctx, "Enter") { Remote.request(l, "remote_keyboard", "key", JSONObject().put("key", "enter")) { r -> if (!r.ok) say(r.message) } }, w = 0, weight = 1f)
-        s.add(row)
-        host.sheets.show(s)
-        f.edit.requestFocus()
-    }
-
-    private fun touchpadSheet(l: PeerLink) {
-        val s = sheet("Touchpad for ${l.peerName}", "Move one finger to move the pointer. Tap to click, hold to long-press, two fingers to scroll.")
+    /**
+     * Keyboard and mouse in one: a touchpad that moves a pointer on the other device, and a text
+     * box that types there live, letter by letter (or a whole line at once with Send).
+     */
+    private fun inputSheet(l: PeerLink) {
+        val s = sheet("Keyboard and mouse", "For ${l.peerName}. One finger moves the pointer, tap to click, hold to long-press, two fingers scroll. Type below and it appears there.")
         val status = caption("Connecting…")
         s.add(status, bottom = 8)
         val pad = TouchpadView(ctx, l)
         val padBox = GlassPanel(ctx).apply { cornerDp = 22f; density = 0.6f }
         padBox.addView(pad, FrameLayout.LayoutParams(-1, -1))
-        s.add(padBox, h = (minOf(ctx.resources.displayMetrics.heightPixels * 0.42f, 420f.dp)).toInt(), bottom = 10)
+        s.add(padBox, h = (minOf(ctx.resources.displayMetrics.heightPixels * 0.34f, 360f.dp)).toInt(), bottom = 10)
+        val nav = hbox()
+        nav.add(GlassButton(ctx, "Back") { Remote.event(l, "tp", JSONObject().put("a", "back")) }, w = 0, weight = 1f, right = 6)
+        nav.add(GlassButton(ctx, "Home") { Remote.event(l, "tp", JSONObject().put("a", "home")) }, w = 0, weight = 1f, right = 6)
+        nav.add(GlassButton(ctx, "Recents") { Remote.event(l, "tp", JSONObject().put("a", "recents")) }, w = 0, weight = 1f)
+        s.add(nav, bottom = 12)
+
+        // keyboard
+        val live = Prefs.bool("kb_live", true)
+        val f = GlassField(ctx, if (live) "Type here, it appears there as you type" else "Type a line, then Send", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE)
+        s.add(f, bottom = 10)
+        fun key(k: String) = Remote.request(l, "remote_keyboard", "key", JSONObject().put("key", k)) { r -> if (!r.ok) say(r.message) }
+        fun type(t: String) = Remote.request(l, "remote_keyboard", "type", JSONObject().put("text", t)) { r -> if (!r.ok) say(r.message) }
+        var prev = ""
+        var muted = false
+        f.edit.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(e: android.text.Editable?) {
+                if (muted || !Prefs.bool("kb_live", true)) return
+                val now = e?.toString() ?: ""
+                var same = 0
+                while (same < prev.length && same < now.length && prev[same] == now[same]) same++
+                repeat(prev.length - same) { key("backspace") }
+                val added = now.substring(same)
+                if (added.isNotEmpty()) {
+                    if (added.endsWith("\n")) { if (added.length > 1) type(added.dropLast(1)); key("enter"); muted = true; f.edit.setText(""); muted = false; prev = ""; return }
+                    type(added)
+                }
+                prev = now
+            }
+        })
+        fun sendLine() {
+            val t = f.edit.text.toString()
+            if (Prefs.bool("kb_live", true)) { key("enter"); muted = true; f.edit.setText(""); muted = false; prev = ""; return }
+            if (t.isEmpty()) return
+            type(t)
+            f.edit.setText("")
+        }
+        f.edit.setOnEditorActionListener { _, _, _ -> sendLine(); true }
         val row = hbox()
-        row.add(GlassButton(ctx, "Back") { Remote.event(l, "tp", JSONObject().put("a", "back")) }, w = 0, weight = 1f, right = 6)
-        row.add(GlassButton(ctx, "Home") { Remote.event(l, "tp", JSONObject().put("a", "home")) }, w = 0, weight = 1f, right = 6)
-        row.add(GlassButton(ctx, "Recents") { Remote.event(l, "tp", JSONObject().put("a", "recents")) }, w = 0, weight = 1f)
-        s.add(row)
+        row.add(GlassButton(ctx, if (live) "Enter" else "Send", primary = true) { sendLine() }, w = 0, weight = 1.4f, right = 6)
+        row.add(GlassButton(ctx, "⌫") { key("backspace") }, w = 0, weight = 1f, right = 6)
+        row.add(GlassButton(ctx, "Space") { type(" ") }, w = 0, weight = 1f)
+        s.add(row, bottom = 10)
+        s.add(ctx.switchRow(null, "Type as I go", "Each letter is sent right away. Off: type a whole line, then Send", live) {
+            Prefs.set("kb_live", it); host.sheets.dismiss(); Ui.post { inputSheet(l) }
+        })
         host.sheets.show(s) { Remote.request(l, "touchpad", "stop") }
         Remote.request(l, "touchpad", "start") { r -> status.text = r.message }
     }
@@ -346,7 +373,8 @@ class ControlPage(ctx: Context) : Page(ctx) {
             for (i in 0 until a.length()) {
                 val o = a.getJSONObject(i)
                 val name = o.optString("l"); val pkg = o.optString("p")
-                val row = GlassRow(ctx, null, name, null)
+                val win = GlassButton(ctx, "Window here") { host.sheets.dismiss(); com.unicosystem.app.feature.windows.WinViewer.pull(ctx, l, pkg, name) { m -> say(m) } }
+                val row = GlassRow(ctx, null, name, null, win)
                 row.pressable = true
                 row.setOnClickListener { Remote.request(l, "apps", "launch", JSONObject().put("pkg", pkg)) { res -> say(res.message.ifEmpty { "Opening" }) } }
                 list.add(row, bottom = 6)

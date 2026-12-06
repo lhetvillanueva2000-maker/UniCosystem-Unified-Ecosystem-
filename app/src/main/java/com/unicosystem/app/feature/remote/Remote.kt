@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Remote command bus. Any paired device can ask this one to do something (CTL_REQ) and gets one
  * answer (CTL_RESP). Fire-and-forget notices travel as EVENT. Everything rides the existing
- * encrypted, authenticated PeerLink, so only devices that were paired with the 6-digit code can
+ * encrypted, authenticated PeerLink, so only devices that were paired (one-time 7-character code or QR) can
  * talk to it, and each feature still has its own ALLOW / ASK / NEVER policy on the receiving side.
  *
  * CTL_REQ : int id, str feature, str action, str json-args
@@ -76,6 +76,9 @@ object Remote {
 
     fun register(feature: String, h: Handler2) { handlers[feature] = h }
 
+    /** The command bus is up (UniCosystem's connection is running). */
+    fun ready(): Boolean = ::app.isInitialized && handlers.isNotEmpty()
+
     // ---- requester side ------------------------------------------------------------------
 
     /** Asks [link] to run [feature]/[action]. [cb] runs on the main thread. */
@@ -89,6 +92,46 @@ object Remote {
             return
         }
         worker.postDelayed({ pending.remove(id)?.invoke(Result(TIMEOUT, "${link.peerName} didn't answer")) }, timeoutMs)
+    }
+
+    /**
+     * Runs [feature]/[action] on this device itself, as if another device had asked (shortcuts,
+     * widgets and tiles use it for "This device" steps). It is you asking, so no consent prompt.
+     */
+    fun runLocal(feature: String, action: String, args: JSONObject = JSONObject(), cb: (Result) -> Unit = {}) {
+        val h = handlers[feature]
+        if (h == null) { Ui.post { cb(Result(UNAVAILABLE, "This device can't do that")) }; return }
+        val self = selfLink()
+        var answered = false
+        val once: (Result) -> Unit = { r -> if (!answered) { answered = true; Ui.post { cb(r) } } }
+        Ui.post {
+            try { h.handle(app, self, action, args, once) } catch (t: Throwable) {
+                Diag.err("remote", "local $feature/$action", t)
+                once(Result(ERROR, t.message ?: "Failed"))
+            }
+        }
+        worker.postDelayed({ once(Result(TIMEOUT, "It took too long")) }, 20_000)
+    }
+
+    /** A link to nobody: messages a handler sends "back" go nowhere. */
+    private fun selfLink(): PeerLink {
+        val w = object : com.unicosystem.app.core.net.Wire() {
+            override val input = java.io.ByteArrayInputStream(ByteArray(0))
+            override val output: java.io.OutputStream = object : java.io.OutputStream() { override fun write(b: Int) {} }
+            override val address = "this device"
+            override val bluetooth = false
+            override fun close() {}
+        }
+        val l = PeerLink(w, false, object : com.unicosystem.app.core.net.LinkCallbacks {
+            override fun onEstablished(link: PeerLink) {}
+            override fun onClosed(link: PeerLink, wasEstablished: Boolean) {}
+            override fun onMessage(link: PeerLink, type: Int, body: ByteArray) {}
+            override fun onPairFinished(link: PeerLink, ok: Boolean) {}
+        })
+        l.peerId = Prefs.deviceId
+        l.peerName = "a shortcut"
+        l.close()
+        return l
     }
 
     /** Shortcut: request + toast-friendly message. */

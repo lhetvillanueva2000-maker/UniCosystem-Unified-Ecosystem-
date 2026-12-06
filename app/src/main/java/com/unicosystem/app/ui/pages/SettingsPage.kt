@@ -4,6 +4,8 @@ import android.content.Context
 import android.view.View
 import com.unicosystem.app.core.Prefs
 import com.unicosystem.app.core.dpi
+import com.unicosystem.app.core.net.BtLinks
+import com.unicosystem.app.ui.kit.caption
 import com.unicosystem.app.ui.kit.ChipRow
 import com.unicosystem.app.ui.kit.ColorDots
 import com.unicosystem.app.ui.kit.GlassButton
@@ -25,6 +27,20 @@ import com.unicosystem.app.ui.kit.vbox
 class SettingsPage(ctx: Context) : Page(ctx) {
     private val scaffold = Scaffold(ctx, "Settings", back = { host.pop() })
     override val view: View get() = scaffold
+    private val btNote = ctx.caption("")
+
+    private fun btStatus(): String = when {
+        !BtLinks.enabled -> "Off: devices only connect over Wi-Fi or a hotspot."
+        !BtLinks.permitted(ctx) -> "Needs the \"Nearby devices\" permission. Tap the switch again to allow it."
+        !BtLinks.bluetoothOn(ctx) -> "Bluetooth is off on this device."
+        BtLinks.running -> "On: looking for your paired devices over Bluetooth too."
+        else -> BtLinks.lastError.ifEmpty { "Starting…" }
+    }
+
+    override fun onShow() {
+        if (BtLinks.enabled && BtLinks.permitted(ctx) && !BtLinks.running) BtLinks.start(ctx)
+        btNote.text = btStatus()
+    }
 
     init {
         val c = scaffold.content
@@ -59,6 +75,15 @@ class SettingsPage(ctx: Context) : Page(ctx) {
             if (f.text.isNotEmpty()) { Prefs.deviceName = f.text; com.unicosystem.app.core.net.Hub.pushState(); host.toast("Saved — other devices see it after reconnecting") }
         }, bottom = 18)
 
+        c.add(sectionLabel("Connections"), bottom = 10)
+        c.add(ctx.switchRow(Icon.BLUETOOTH, "Bluetooth connection", "Link and pair your devices over Bluetooth when there is no shared Wi-Fi. Slower: some features may not be smooth", BtLinks.enabled) { on ->
+            BtLinks.enabled = on
+            if (on && !BtLinks.permitted(ctx)) (ctx as? android.app.Activity)?.requestPermissions(BtLinks.permissions(), 62)
+            btNote.text = btStatus()
+        }, bottom = 8)
+        c.add(btNote, bottom = 8)
+        c.add(caption("Wi-Fi (or a hotspot) is always used when it can reach the other device; Bluetooth takes over when it can't and hands back to Wi-Fi as soon as it is there again."), bottom = 18)
+
         c.add(sectionLabel("Clipboard"), bottom = 10)
         c.add(ctx.switchRow(Icon.CLIPBOARD, "Send what I copy", "Automatically, to every linked device", Prefs.bool("clip_auto_send", true)) { Prefs.set("clip_auto_send", it) }, bottom = 10)
         c.add(ctx.switchRow(Icon.CLIPBOARD, "Apply what arrives", "Put it on this clipboard", Prefs.bool("clip_auto_apply", true)) { Prefs.set("clip_auto_apply", it) }, bottom = 10)
@@ -73,6 +98,11 @@ class SettingsPage(ctx: Context) : Page(ctx) {
         c.add(ctx.switchRow(Icon.SCREEN, "Let viewers touch my screen", "Applies to the next share", Prefs.bool("scr_allow_control", true)) { Prefs.set("scr_allow_control", it) }, bottom = 10)
         c.add(ctx.switchRow(Icon.CHIP, "Compatibility mode", "Simpler video settings for older or picky devices. Turn on if a screen stays black", Prefs.bool("scr_compat", false)) { Prefs.set("scr_compat", it) }, bottom = 10)
         c.add(caption("These are upper limits. The shared device lowers resolution, frame rate and bitrate by itself when the Wi-Fi or the viewer can't keep up, and raises them again when it can. High frame rates only help if both screens and the Wi-Fi manage them."), bottom = 18)
+
+        c.add(sectionLabel("Shared links, videos and files"), bottom = 10)
+        val sh = com.unicosystem.app.feature.files.Shared
+        c.add(ctx.switchRow(Icon.LINK, "Open shared things automatically", "Links and videos open by themselves, in the same app they were shared from (a YouTube video opens in YouTube). Received files open when they arrive. Off: you get an Open button. Text is always just copied", sh.autoOpen) { sh.autoOpen = it }, bottom = 10)
+        c.add(ctx.switchRow(Icon.SCREEN, "Play links and videos on the device that shared them", "That device runs it (its battery, data and power) and this screen shows it in a window you can touch. Needs Shizuku on the device that shares. Its sound plays from that device", sh.playOnSender) { sh.playOnSender = it }, bottom = 18)
 
         c.add(sectionLabel("Files"), bottom = 10)
         c.add(ctx.switchRow(Icon.HAND, "Grab to share", "Share → UniCosystem, open your hand and close it to grab. Close it 3 more times and open it for Quick Share", Prefs.bool("files_air", true)) { Prefs.set("files_air", it) }, bottom = 10)

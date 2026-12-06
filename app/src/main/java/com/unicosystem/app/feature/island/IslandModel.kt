@@ -6,7 +6,9 @@ import android.graphics.Bitmap
 enum class CardKind {
     CALL, ECO, MEDIA, CHARGING, NOTIF, BLUETOOTH, TEST, TIMER, PROGRESS, SLIDER, SHORTCUTS,
     // v2.1 island engine
-    NAV, TORCH, RINGER, UNLOCK, CHRONO
+    NAV, TORCH, RINGER, UNLOCK, CHRONO,
+    // v2.2: a linked device's battery is low
+    BATTERY
 }
 
 /** A button taken from the source notification (Dismiss, Snooze, Reply, Answer...). */
@@ -69,4 +71,5 @@ object CardPriority {
     const val NAV = 65
     const val TORCH = 55
     const val ALARM = 98
+    const val BATTERY = 52
 }

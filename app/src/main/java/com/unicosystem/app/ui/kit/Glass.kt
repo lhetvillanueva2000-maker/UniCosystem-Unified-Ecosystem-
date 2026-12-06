@@ -139,19 +139,42 @@ open class GlassPanel(ctx: Context) : FrameLayout(ctx) {
         c.drawRoundRect(0.5f, 0.5f, w - 0.5f, h - 0.5f, r, r, edge)
     }
 
+    private var downX = 0f
+    private var downY = 0f
+    private var longFired = false
+    private val longPress = Runnable {
+        if (isLongClickable) {
+            longFired = true
+            animPress(0f)
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            performLongClick()
+        }
+    }
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!pressable || !isEnabled) return super.onTouchEvent(e)
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { px = e.x; py = e.y; animPress(1f); return true }
-            MotionEvent.ACTION_MOVE -> { px = e.x; py = e.y; invalidate(); return true }
+            MotionEvent.ACTION_DOWN -> {
+                px = e.x; py = e.y; downX = e.x; downY = e.y; longFired = false
+                animPress(1f)
+                if (isLongClickable) postDelayed(longPress, android.view.ViewConfiguration.getLongPressTimeout().toLong())
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                px = e.x; py = e.y
+                val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+                if (kotlin.math.abs(e.x - downX) > slop || kotlin.math.abs(e.y - downY) > slop) removeCallbacks(longPress)
+                invalidate(); return true
+            }
             MotionEvent.ACTION_UP -> {
+                removeCallbacks(longPress)
                 animPress(0f)
-                if (e.x in 0f..width.toFloat() && e.y in 0f..height.toFloat()) {
+                if (!longFired && e.x in 0f..width.toFloat() && e.y in 0f..height.toFloat()) {
                     performClick()
                 }
                 return true
             }
-            MotionEvent.ACTION_CANCEL -> { animPress(0f); return true }
+            MotionEvent.ACTION_CANCEL -> { removeCallbacks(longPress); animPress(0f); return true }
         }
         return super.onTouchEvent(e)
     }

@@ -6,7 +6,7 @@ import android.view.View
 import android.widget.LinearLayout
 import com.unicosystem.app.core.Ui
 import com.unicosystem.app.core.dpi
-import com.unicosystem.app.core.net.Discovered
+import com.unicosystem.app.core.net.BtLinks
 import com.unicosystem.app.core.net.Hub
 import com.unicosystem.app.core.net.PairedDevice
 import com.unicosystem.app.core.net.Pairing
@@ -33,14 +33,18 @@ import com.unicosystem.app.ui.kit.heading
 import com.unicosystem.app.ui.kit.hbox
 import com.unicosystem.app.ui.kit.label
 import com.unicosystem.app.ui.kit.sectionLabel
+import com.unicosystem.app.ui.pair.PairPage
 
 /** "Connections": a radar of everything around you plus the lists behind it. */
 class DevicesPage(ctx: Context, private val asSub: Boolean = false) : Page(ctx) {
-    private val scaffold = Scaffold(ctx, "Connections", "Devices on this Wi-Fi or hotspot", back = if (asSub) ({ host.pop() }) else null)
+    private val scaffold = Scaffold(ctx, "Connections", "Your devices on Wi-Fi, hotspot or Bluetooth", back = if (asSub) ({ host.pop() }) else null)
     override val view: View get() = scaffold
     private val radar = RadarView(ctx)
     private val lists = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-    private val listener = object : Hub.Listener { override fun onPeersChanged() { rebuild() } }
+    private val listener = object : Hub.Listener {
+        override fun onPeersChanged() { rebuild() }
+        override fun onPairFinished(name: String, ok: Boolean) { rebuild() }
+    }
 
     init {
         val radarCard = GlassPanel(ctx).apply { cornerDp = 32f; density = 0.9f }
@@ -55,7 +59,7 @@ class DevicesPage(ctx: Context, private val asSub: Boolean = false) : Page(ctx) 
     override fun onHide() { Hub.listeners.remove(listener) }
 
     private fun subtitle(info: PeerInfo, rtt: Long, ip: String): String = buildString {
-        append(ip)
+        append(if (ip == "Bluetooth") "Bluetooth only · slower, may not be smooth" else ip)
         if (rtt >= 0) append(" · ${rtt} ms")
         if (info.battery >= 0) append(" · ${info.battery}%" + if (info.charging) " ⚡" else "")
         if (info.shizuku) append(" · Shizuku")
@@ -76,6 +80,12 @@ class DevicesPage(ctx: Context, private val asSub: Boolean = false) : Page(ctx) 
             for (k in known) blips.add(Blip(k.id, k.name, Blip.OFFLINE, Icon.PHONE, ""))
             radar.blips = blips
 
+            lists.add(GlassButton(ctx, "Add a device", primary = true) { host.push(PairPage(ctx)) }, bottom = 16)
+            if (linked.any { it.viaBluetooth }) {
+                lists.add(GlassRow(ctx, Icon.BLUETOOTH, "Connected over Bluetooth only",
+                    "It works, but screen sharing, files and other features are slower and may not be smooth. Put both devices on the same Wi-Fi (or a hotspot) for the best experience."), bottom = 14)
+            }
+
             if (linked.isNotEmpty()) {
                 lists.add(sectionLabel("Linked"), bottom = 10)
                 for (l in linked) {
@@ -90,9 +100,16 @@ class DevicesPage(ctx: Context, private val asSub: Boolean = false) : Page(ctx) 
                 lists.add(sectionLabel("Nearby"), bottom = 10)
                 for (d in nearby) {
                     val paired = Pairing.isPaired(d.id)
-                    val r = GlassRow(ctx, Icon.PHONE, d.name, d.ip + if (paired) " · paired" else " · tap to pair")
+                    val r = GlassRow(ctx, Icon.PHONE, d.name, d.ip + when {
+                        paired -> " · paired"
+                        d.pairOpen -> " · showing a pairing code · tap to enter it"
+                        else -> " · not paired · tap to pair with a code"
+                    })
                     r.pressable = true
-                    r.setOnClickListener { Hub.connect(d.ip, d.port, d.id); host.toast("Connecting to ${d.name}…") }
+                    r.setOnClickListener {
+                        if (paired) { Hub.connect(d.ip, d.port, d.id); host.toast("Connecting to ${d.name}…") }
+                        else host.push(PairPage(ctx, startOnJoin = true))
+                    }
                     lists.add(r, bottom = 10)
                 }
                 lists.add(ctx.spacer8())
@@ -106,10 +123,17 @@ class DevicesPage(ctx: Context, private val asSub: Boolean = false) : Page(ctx) 
                     lists.add(r, bottom = 10)
                 }
             }
-            if (linked.isEmpty() && nearby.isEmpty() && known.isEmpty()) {
-                lists.add(body("Nothing found yet. Put your devices on the same Wi-Fi (or turn on a hotspot on one of them) and open UniCosystem on both."), bottom = 14)
+            val btCodes = BtLinks.seen.values.count { it.pairOpen }
+            if (btCodes > 0) {
+                val r = GlassRow(ctx, Icon.BLUETOOTH, "Bluetooth device showing a code", "Tap to enter its code")
+                r.pressable = true
+                r.setOnClickListener { host.push(PairPage(ctx, startOnJoin = true)) }
+                lists.add(r, bottom = 10)
             }
-            lists.add(GlassButton(ctx, "Connect by IP address") { ipSheet() }, top = 10)
+            if (linked.isEmpty() && nearby.isEmpty() && known.isEmpty()) {
+                lists.add(body("Nothing found yet. Tap Add a device on both devices: show the code on one, type or scan it on the other. Same Wi-Fi or hotspot is best; Bluetooth works too."), bottom = 14)
+            }
+            lists.add(GlassButton(ctx, "Reconnect by IP address") { ipSheet() }, top = 10)
         }
     }
 
@@ -167,7 +191,7 @@ class DevicesPage(ctx: Context, private val asSub: Boolean = false) : Page(ctx) 
     private fun ipSheet() {
         val s = SheetLayer.body(ctx)
         s.add(heading("Connect by IP address"), bottom = 4)
-        s.add(caption("Use this when the other device does not show up on its own."), bottom = 16)
+        s.add(caption("For a device you already paired that does not show up on its own. New devices: use Add a device."), bottom = 16)
         val f = GlassField(ctx, "e.g. 192.168.43.1", "", InputType.TYPE_CLASS_PHONE)
         s.add(f, bottom = 16)
         s.add(GlassButton(ctx, "Connect", primary = true) {

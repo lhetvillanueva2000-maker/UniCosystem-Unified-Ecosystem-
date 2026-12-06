@@ -37,6 +37,9 @@
   // grab: open -> close grabs; then close 3 more times and open to hand it to Quick Share
   // catch: closed hand -> open hand catches what another device is holding
   var mode = q.get('mode') || 'send';
+  // hold=1: the camera and hand model start right away but nothing reacts until the app calls
+  // uniArm() (after its short countdown), so tracking is already warm the moment it begins.
+  var hold = q.get('hold') === '1';
   var IDLE = mode === 'catch' ? ['Show a closed hand', 'Then open it to catch'] :
              mode === 'grab' ? ['Show an open hand', 'Open your hand, then close it to grab'] :
              ['Show an open hand', 'Open your hand, then close it to send'];
@@ -142,6 +145,7 @@
     } else sizes = [];
     // 2 consistent frames before a change is accepted (noise guard without adding noticeable lag)
     if (cls === candidate) candCount++; else { candidate = cls; candCount = 1; }
+    if (hold) { sizes = []; return; }
     if (mode === 'grab' && grabbed && !released && shown === 'OPEN' && openSince) {
       if (pumps >= 3 && now - openSince > 600) {
         released = true; grabbed = false;
@@ -247,7 +251,7 @@
       var hands = new Hands({ locateFile: function (f) { return 'mediapipe/' + f; } });
       await hands.setOptions({ maxNumHands: 1, modelComplexity: 0, minDetectionConfidence: 0.55, minTrackingConfidence: 0.5, selfieMode: false });
       hands.onResults(onResults);
-      setUi('', IDLE[0], IDLE[1]);
+      if (hold) setUi('', 'Get ready…', IDLE[1]); else setUi('', IDLE[0], IDLE[1]);
       native('onShareStatus', 'ready');
       loop(hands);
     } catch (e) {
@@ -256,6 +260,18 @@
       native('onShareStatus', 'error:' + e);
     }
   }
+  // Start reacting now. Whatever the hand is doing at this moment counts straight away.
+  window.uniArm = function () {
+    if (!hold) return;
+    hold = false; shown = 'NONE'; armed = false; sizes = [];
+    if (candCount >= 2 && candidate !== 'NONE') {
+      shown = candidate;
+      if (mode === 'grab') grabStep(shown, Date.now());
+      else if (mode === 'catch') catchStep(shown, Date.now());
+      else if (shown === 'OPEN') { armed = true; armedAt = Date.now(); setUi('open', 'Ready — close your hand to send', 'Or push your hand toward the other device'); emit('OPEN'); }
+      else setUi('', IDLE[0], IDLE[1]);
+    } else if (stateEl.textContent === 'Get ready…') setUi('', IDLE[0], IDLE[1]);
+  };
   window.uniReset = function () { grabbed = false; released = false; pumps = 0; armed = false; fistAt = 0; openSince = 0; setUi('', IDLE[0], IDLE[1]); };
   window.uniStop = function () { try { var s = cam.srcObject; if (s) s.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} };
   start();

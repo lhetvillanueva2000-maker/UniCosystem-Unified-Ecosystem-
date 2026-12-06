@@ -31,6 +31,7 @@ import com.unicosystem.app.ui.kit.SheetLayer
 import com.unicosystem.app.ui.kit.Theme
 import com.unicosystem.app.ui.kit.add
 import com.unicosystem.app.ui.kit.label
+import com.unicosystem.app.ui.kit.caption
 
 /** Island tab (Capsule engine): live preview, camera fit, look, cards and gestures. */
 class IslandPage(ctx: Context) : Page(ctx) {
@@ -39,6 +40,7 @@ class IslandPage(ctx: Context) : Page(ctx) {
     private val preview = IslandView(ctx)
     private var previewIdx = 1
     private val permHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    private val engineHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
     private val samples: List<IslandCard?> = listOf(
         null,
@@ -63,6 +65,7 @@ class IslandPage(ctx: Context) : Page(ctx) {
             buildPerms()
         }, bottom = 12)
         c.add(permHolder)
+        c.add(engineHolder)
         buildPerms()
 
         // live preview
@@ -130,6 +133,8 @@ class IslandPage(ctx: Context) : Page(ctx) {
         c.add(ctx.switchRow(Icon.BELL, "Notifications", "A quick peek at new messages", IslandConfig.showNotifs) { IslandConfig.showNotifs = it }, bottom = 10)
         c.add(ctx.switchRow(Icon.LINK, "Bluetooth", "When headphones connect", IslandConfig.showBluetooth) { IslandConfig.showBluetooth = it }, bottom = 10)
         c.add(ctx.switchRow(Icon.SPARK, "Your other devices", "Linked, clipboard, files received", IslandConfig.showEco) { IslandConfig.showEco = it }, bottom = 10)
+        c.add(ctx.switchRow(Icon.BATTERY, "Other devices' battery", "When a linked device runs low; tap the island to see all of them", IslandConfig.showPeerBattery) { IslandConfig.showPeerBattery = it }, bottom = 10)
+        c.add(ctx.sliderRow("\"Low\" means", 5f, 50f, IslandConfig.peerBatteryLow.toFloat(), 5f, { "${it.toInt()}% or less" }) { IslandConfig.peerBatteryLow = it.toInt() }, bottom = 10)
         c.add(ctx.switchRow(Icon.TIMER, "Timers", "Timers and stopwatches from any app or device", IslandConfig.showTimers) { IslandConfig.showTimers = it }, bottom = 10)
         c.add(ctx.switchRow(Icon.LOCATION, "Navigation", "Next turn from Maps, Waze and other navigation apps", IslandConfig.showNav) { IslandConfig.showNav = it }, bottom = 10)
         c.add(ctx.switchRow(Icon.FLASHLIGHT, "Flashlight", "Shows while it's on; tap to turn it off", IslandConfig.showTorch) { IslandConfig.showTorch = it }, bottom = 10)
@@ -171,6 +176,7 @@ class IslandPage(ctx: Context) : Page(ctx) {
     }
 
     private fun buildPerms() {
+        buildEngine()
         permHolder.removeAllViews()
         if (!IslandConfig.enabled) return
         if (!Perms.canOverlay(ctx)) {
@@ -194,6 +200,65 @@ class IslandPage(ctx: Context) : Page(ctx) {
     }
 
     override fun onShow() { buildPerms() }
+
+    // ---- which island: built-in or a separate island app -------------------------------------
+
+    private fun buildEngine() {
+        engineHolder.removeAllViews()
+        val ext = com.unicosystem.app.feature.island.ExternalIsland
+        val mode = ext.mode
+        val current = when {
+            mode == ext.MODE_BUILTIN -> "UniCosystem's island"
+            mode.startsWith("pkg:") -> ext.label(ctx, mode.removePrefix("pkg:"))
+            else -> "Automatic"
+        }
+        val r = GlassRow(ctx, Icon.ISLAND, "Island app: $current", ext.status(ctx), IconView(ctx, Icon.CHEVRON, Theme.TEXT3, 16f).also { it.layoutParams = LinearLayout.LayoutParams(18.dpi, 18.dpi) })
+        r.subtitleView.maxLines = 5
+        r.pressable = true
+        r.setOnClickListener { engineSheet() }
+        engineHolder.add(r, bottom = 8)
+        val w = ext.wanted(ctx)
+        if (w != null && !ext.ready(ctx, w)) {
+            engineHolder.add(GlassButton(ctx, "Open ${ext.label(ctx, w)} to finish its setup", primary = true) {
+                ctx.packageManager.getLaunchIntentForPackage(w)?.let { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } ?: host.toast("Couldn't open it")
+            }, bottom = 8)
+        }
+        if (ext.on) engineHolder.add(caption("The look and size settings below are for UniCosystem's own island, used when no island app is on."), bottom = 8)
+        engineHolder.add(View(ctx), h = 6.dpi)
+    }
+
+    private fun engineSheet() {
+        val ext = com.unicosystem.app.feature.island.ExternalIsland
+        val s = SheetLayer.body(ctx)
+        s.add(heading("Which island?"), bottom = 4)
+        s.add(caption("When an island app is used, UniCosystem's own island turns off and sends your devices, battery, transfers and Handoff to that app as notifications."), bottom = 14)
+        fun pick(title: String, sub: String, value: String) {
+            val sel = ext.mode == value
+            val row = GlassRow(ctx, if (sel) Icon.CHECK else Icon.ISLAND, title, sub)
+            if (sel) row.tint = Theme.accent
+            row.pressable = true
+            row.setOnClickListener {
+                ext.mode = value
+                host.sheets.dismiss()
+                if (Prefs.moduleOn(Prefs.Module.ISLAND, false)) IslandController.start(ctx)
+                buildEngine()
+            }
+            s.add(row, bottom = 8)
+        }
+        val found = ext.KNOWN.keys.filter { ext.installed(ctx, it) }
+        pick("Automatic", if (found.isEmpty()) "Uses Dynamic Island or Material Capsule when one is installed" else "Found: ${found.joinToString { ext.label(ctx, it) }}", ext.MODE_AUTO)
+        pick("UniCosystem's island", "Always use the built-in island", ext.MODE_BUILTIN)
+        for ((pkg, name) in ext.KNOWN) {
+            val inst = ext.installed(ctx, pkg)
+            if (inst) pick(name, if (ext.ready(ctx, pkg)) "Installed and switched on" else "Installed · its notification access is off", "pkg:$pkg")
+        }
+        val others = ext.candidates(ctx).filter { it.first !in ext.KNOWN.keys }
+        if (others.isNotEmpty()) {
+            s.add(sectionLabel("Another app"), top = 6, bottom = 8)
+            for ((pkg, name) in others.take(30)) pick(name, if (ext.ready(ctx, pkg)) "Reads notifications" else "Its notification access is off", "pkg:$pkg")
+        }
+        host.sheets.show(s)
+    }
 
     private fun chooseShortcuts() {
         val pm = ctx.packageManager

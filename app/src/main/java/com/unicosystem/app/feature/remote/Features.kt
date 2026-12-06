@@ -35,7 +35,7 @@ enum class Category(val title: String, val blurb: String) {
 }
 
 /**
- * One entry of the 32-feature catalogue.
+ * One entry of the feature catalogue.
  * [remote]: another device can trigger it on this one (so it has an ALLOW / ASK / NEVER policy).
  */
 class Feature(
@@ -81,6 +81,19 @@ object Features {
         Feature("notif_mirror", "Notification mirroring", "Notifications from this device also show up on your other devices.", Category.CROSS, Icon.BELL, false) { c ->
             if (Perms.notificationListenerOn(c)) ok() else lim("Needs Notification access to send notifications. Receiving always works")
         },
+        Feature("notif_center", "Notification centre", "The Alerts tab: pick a device and see all its notifications. Reply, open, snooze or dismiss them from any of your devices.", Category.CROSS, Icon.BELL, true) { c ->
+            if (Perms.notificationListenerOn(c)) ok() else lim("Turn on Notification access so your other devices can see this one's notifications")
+        },
+        Feature("shortcuts", "Shortcuts, widgets and tiles", "Make one-tap shortcuts with as many steps as you like (ring the tablet, wait, pause music everywhere…) and run them as often as you want. Put them on quick-panel tiles, in Device controls, on home-screen widgets or as home-screen icons. There is also a widget with your devices and their battery.", Category.SYSTEM, Icon.BOLT, false) { _ -> ok() },
+        Feature("share_in", "Shared links and videos", "Share a link or video to another device and it gets an Open button there (or opens by itself), in the same app it came from, like YouTube. Text is copied. It can also play on the device that shared it while the other screen just shows it.", Category.CROSS, Icon.LINK, true) { _ -> ok() },
+        Feature("handoff", "Handoff", "Start a web page, song, video or note on one device and continue it on another. When you pick up the other device, its island asks \"Continue on this device?\". Reads the browser's address bar and the note you're typing (never passwords) and sends them only to your linked devices.", Category.CROSS, Icon.SHARE, false) { c ->
+            when {
+                !Perms.accessibilityOn(c) && !Perms.notificationListenerOn(c) -> lim("Turn on the accessibility service (pages and notes) and Notification access (music and video)")
+                !Perms.accessibilityOn(c) -> lim("Music and video work. Turn on the accessibility service for web pages and notes")
+                !Perms.notificationListenerOn(c) -> lim("Pages and notes work. Turn on Notification access for music and video")
+                else -> ok()
+            }
+        },
         Feature("call_relay", "Call alerts", "When this phone rings, your tablet shows who is calling and can answer or hang up.", Category.CROSS, Icon.PHONE, true) { c ->
             when {
                 !c.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) -> lim("This device has no phone calls; it can still show calls from your phone")
@@ -104,6 +117,9 @@ object Features {
         },
         Feature("media_remote", "Media remote", "Play, pause, skip and change volume on another device.", Category.INTERACT, Icon.MUSIC, true) { c ->
             if (Perms.notificationListenerOn(c)) ok("Controls plus the song title") else lim("Controls work. Notification access also shows the song title")
+        },
+        Feature("app_window", "App windows", "Open any app in a floating window, then drag it off the edge of the screen to send it to another device. That device has 15 seconds to open it; the app keeps running here and only its picture and your touches travel. You can also open another device's app here as a window.", Category.INTERACT, Icon.APPS, true) { c ->
+            if (Priv.isReady) ok("Works. Apps open in windows with Shizuku") else lim("Windows sent from other devices open here. To open this device's apps in windows (and send them), start Shizuku")
         },
         Feature("remote_keyboard", "Remote keyboard", "Type on this device from another device's keyboard.", Category.INTERACT, Icon.KEYBOARD, true) { c ->
             when {
@@ -136,7 +152,7 @@ object Features {
         },
 
         // ---- smart device management -----------------------------------------------------
-        Feature("find", "Find my device", "Ring a device loudly (even on silent), flash its light and get its location.", Category.MANAGE, Icon.LOCATION, true) { c ->
+        Feature("find", "Find my device", "Ring a device loudly (even on silent), flash its light and see where it is. Offline devices show where they were last seen and ring or go into lost mode as soon as they reconnect.", Category.MANAGE, Icon.LOCATION, true) { c ->
             if (granted(c, Manifest.permission.ACCESS_FINE_LOCATION)) ok() else lim("Rings and flashes. Allow location to also see where it is")
         },
         Feature("battery", "Battery dashboard", "Battery level and charging state of every device in one place.", Category.MANAGE, Icon.BATTERY, false) { _ -> ok() },
@@ -167,7 +183,7 @@ object Features {
                 else -> lim("Works. Turn on the accessibility service so it can sit above the status bar")
             }
         },
-        Feature("clip_history", "Clipboard history", "The last 40 clips that went between your devices. Tap to copy again.", Category.SYSTEM, Icon.HISTORY, false) { _ -> ok() },
+        Feature("clip_history", "Clipboard history", "Everything you copied on any of your devices, in one list. Tap to copy it here, or paste it on another device.", Category.SYSTEM, Icon.HISTORY, true) { _ -> ok() },
         Feature("timer", "Cross-device timer", "Start a timer on one device and it counts down on the island of every device.", Category.SYSTEM, Icon.TIMER, true) { _ -> ok() },
         Feature("sound_sync", "Sound mode sync", "Switch one device to vibrate or silent and the others follow.", Category.SYSTEM, Icon.VOLUME, true) { c ->
             if (policyAccess(c)) ok() else lim("Follows 'vibrate'. Allow Do Not Disturb access to also follow 'silent'")

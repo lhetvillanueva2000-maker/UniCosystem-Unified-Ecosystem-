@@ -1,9 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">UniCosystem</string>
-    <string name="a11y_description">Lets UniCosystem perform taps, swipes and system actions (Back, Home, Recents, Lock) for remote control from your own paired devices, air and voice gestures, typing from another device into the text box that has focus, scrolling to the top from the island, and screenshots that you ask for from your other device. It does not collect or upload what is on your screen.</string>
+    <string name="a11y_description">Lets UniCosystem perform taps, swipes and system actions (Back, Home, Recents, Lock) for remote control from your own paired devices, air and voice gestures, typing from another device into the text box that has focus, scrolling to the top from the island, and screenshots that you ask for from your other device. If you turn on Handoff, it also reads the address bar of your web browser and the note you are typing in a notes app (never password fields), and sends them only to your own linked devices over the encrypted link so you can continue there. Nothing is sent anywhere else, and nothing else on your screen is collected.</string>
     <string name="listener_description">Lets the Dynamic Island show your notifications and media controls.</string>
     <string name="tile_label">UniCosystem</string>
     <string name="share_label">UniCosystem</string>
     <string name="fgs_special_use_reason">Keeps an encrypted local connection to your own devices and draws the optional Dynamic Island overlay.</string>
+    <string name="widget_shortcut_label">Shortcut</string>
+    <string name="widget_shortcut_desc">One tap runs a UniCosystem shortcut on your devices</string>
+    <string name="widget_grid_label">Shortcuts</string>
+    <string name="widget_grid_desc">Up to 8 of your shortcuts in one place</string>
+    <string name="widget_grid_empty">Make a shortcut in UniCosystem → Tools → Shortcuts</string>
+    <string name="widget_devices_label">My devices</string>
+    <string name="widget_devices_title">My devices</string>
+    <string name="widget_devices_desc">Your devices, whether they are linked, and their battery</string>
+    <string name="widget_devices_empty">Pair a device in UniCosystem</string>
+    <string name="controls_label">UniCosystem shortcuts</string>
+    <string name="tile_shortcut_1">Shortcut 1</string>
+    <string name="tile_shortcut_2">Shortcut 2</string>
+    <string name="tile_shortcut_3">Shortcut 3</string>
+    <string name="tile_shortcut_4">Shortcut 4</string>
 </resources>

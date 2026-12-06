@@ -64,7 +64,7 @@ object Handlers {
                     if (loc == null) reply(fail("$me couldn't get its location (location off or not allowed)"))
                     else reply(ok("Location found", JSONObject().put("lat", loc.latitude).put("lon", loc.longitude).put("acc", loc.accuracy.toDouble()).put("age", (System.currentTimeMillis() - loc.time) / 1000)))
                 }
-                else -> reply(na("Unknown action"))
+                else -> reply(FindNet.handle(c, link, action, args) ?: na("Unknown action"))
             }
         }
 
@@ -180,6 +180,32 @@ object Handlers {
             else { GestureActions.perform(c, act); reply(ok(GestureActions.actionTitle(act))) }
         }
 
+        // v2.2: this device's clipboard history, for the shared Clipboard page
+        Remote.register("notif_center") { c, link, action, args, reply ->
+            reply(com.unicosystem.app.feature.notifs.NotifCenter.handle(c, action, args, link.peerName))
+        }
+        // v2.2: links, videos and text shared from another device (Open button / auto-open)
+        Remote.register("share_in") { c, link, _, args, reply -> reply(com.unicosystem.app.feature.files.Shared.receive(c, link, args)) }
+        // v2.2: app windows (offer / accept / back / close / pull)
+        Remote.register("app_window") { c, link, action, args, reply ->
+            com.unicosystem.app.feature.windows.AppWindows.handle(c, link, action, args, reply)
+        }
+        Remote.register("clip_history") { _, link, action, args, reply ->
+            when (action) {
+                "list" -> reply(ok("", JSONObject().put("items", com.unicosystem.app.feature.clipboard.ClipHistory.toJson())))
+                "put" -> {
+                    val t = args.optString("text")
+                    if (t.isEmpty()) reply(fail("Nothing to copy")) else {
+                        com.unicosystem.app.feature.clipboard.ClipboardSync.setLocal(t, quiet = true)
+                        com.unicosystem.app.feature.clipboard.ClipHistory.add(t, "From ${link.peerName}", link.peerName)
+                        com.unicosystem.app.feature.island.IslandController.eco("Copied from ${link.peerName}", t.take(60))
+                        reply(ok("Copied on $me"))
+                    }
+                }
+                else -> reply(na("Unknown action"))
+            }
+        }
+
         // these two are policy gates for the v1 screen / file features (see ScreenHost / RemoteFiles)
         Remote.register("screen") { _, _, _, _, reply -> reply(ok()) }
         Remote.register("browse") { _, _, _, _, reply -> reply(ok()) }
@@ -198,6 +224,11 @@ object Handlers {
             "sound" -> Syncs.applySound(ctx, d)
             "dnd" -> Syncs.applyDnd(ctx, d)
             "timer" -> Timers.onEvent(ctx, link, d)
+            "handoff" -> com.unicosystem.app.feature.handoff.Handoff.onEvent(ctx, link, d)
+            "loc" -> FindNet.onLoc(link, d)
+            "lost_state" -> FindNet.onLostState(link, d)
+            "handoff_taken" -> com.unicosystem.app.feature.handoff.Handoff.onTaken(ctx, link, d)
+            "win_cancel", "win_closed" -> com.unicosystem.app.feature.windows.WinViewer.onEvent(ctx, link, kind, d)
             "find_found" -> com.unicosystem.app.feature.island.IslandController.eco("Found", "${link.peerName} was found")
         }
     }

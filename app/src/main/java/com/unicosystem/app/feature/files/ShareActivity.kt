@@ -14,15 +14,11 @@ import android.widget.TextView
 import com.unicosystem.app.core.Perms
 import com.unicosystem.app.core.Prefs
 import com.unicosystem.app.core.Ui
-import com.unicosystem.app.core.crypto.Crypto
 import com.unicosystem.app.core.dp
 import com.unicosystem.app.core.dpi
 import com.unicosystem.app.core.formatBytes
 import com.unicosystem.app.core.net.Hub
-import com.unicosystem.app.core.net.Msg
-import com.unicosystem.app.core.net.PacketWriter
 import com.unicosystem.app.core.net.PeerLink
-import com.unicosystem.app.core.toHex
 import com.unicosystem.app.feature.fx.RingFxView
 import com.unicosystem.app.feature.fx.TransferOverlay
 import com.unicosystem.app.feature.gestures.AirBridge
@@ -142,8 +138,61 @@ class ShareActivity : OverlayActivity() {
         web = wv
         frame.addView(wv, FrameLayout.LayoutParams(-1, -1))
         val perf = when (Prefs.int("air_latency", 0)) { 1 -> "high"; 2 -> "low"; else -> "balanced" }
-        wv.loadUrl(AirWeb.url("share.html", "perf=$perf&mode=grab"))
+        wv.loadUrl(AirWeb.url("share.html", "perf=$perf&mode=grab&hold=1"))
         body.add(frame, h = 200.dpi, bottom = 12)
+        countdown(frame)
+    }
+
+    // ---- auto start ---------------------------------------------------------------------------
+
+    /** Links get a little longer to get your hand up than files. */
+    private fun isLink(): Boolean {
+        val t = text?.trim() ?: return false
+        return android.util.Patterns.WEB_URL.matcher(t).find() || t.startsWith("http", ignoreCase = true)
+    }
+
+    private var armed = false
+    private var countdownView: View? = null
+
+    /**
+     * Counts down over the camera (2 s for files, 3 s for links) while the camera and hand tracking
+     * warm up underneath, then starts reacting to your hand straight away. Tap it to start at once.
+     */
+    private fun countdown(frame: FrameLayout) {
+        armed = false
+        val secs = if (isLink()) 3 else 2
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.gravity = android.view.Gravity.CENTER
+        box.setBackgroundColor(0xB3050816.toInt())
+        val num = label("$secs", 64f, Theme.WHITE, Theme.light, android.view.Gravity.CENTER)
+        val cap = label("Hand scanning starts in…", 13f, Theme.TEXT2, Theme.regular, android.view.Gravity.CENTER)
+        box.add(num, w = -1)
+        box.add(cap, w = -1, top = 6)
+        box.add(label("Tap to start now", 11f, Theme.TEXT3, Theme.regular, android.view.Gravity.CENTER), w = -1, top = 10)
+        box.setOnClickListener { arm() }
+        frame.addView(box, FrameLayout.LayoutParams(-1, -1))
+        countdownView = box
+        for (i in 0 until secs) {
+            root.postDelayed({
+                if (armed || isFinishing) return@postDelayed
+                num.text = "${secs - i}"
+                num.scaleX = 1.35f; num.scaleY = 1.35f; num.alpha = 0.4f
+                num.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(320).start()
+                if (i > 0) root.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+            }, i * 1000L)
+        }
+        root.postDelayed({ arm() }, secs * 1000L)
+    }
+
+    private fun arm() {
+        if (armed || isFinishing) return
+        armed = true
+        val v = countdownView
+        countdownView = null
+        v?.animate()?.alpha(0f)?.setDuration(220)?.withEndAction { (v.parent as? FrameLayout)?.removeView(v) }?.start()
+        web?.evaluateJavascript("window.uniArm && uniArm()", null)
+        root.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
     }
 
     private fun onGrabGesture(s: String) {
@@ -201,9 +250,16 @@ class ShareActivity : OverlayActivity() {
     }
 
     private fun sendText(p: PeerLink) {
-        p.send(Msg.CLIP, PacketWriter().str(text!!).str(Crypto.sha256(text!!.toByteArray()).toHex()).build())
-        android.widget.Toast.makeText(this, "Text sent to ${p.peerName}", android.widget.Toast.LENGTH_SHORT).show()
+        val appCtx = applicationContext
+        Shared.send(p, text!!, sourcePackage()) { msg -> android.widget.Toast.makeText(appCtx, msg, android.widget.Toast.LENGTH_SHORT).show() }
+        android.widget.Toast.makeText(this, if (Shared.firstUrl(text!!) != null) "Link sent to ${p.peerName}" else "Text sent to ${p.peerName}", android.widget.Toast.LENGTH_SHORT).show()
         finish()
+    }
+
+    /** The app the share came from (YouTube, a browser…), so the other device can open it in the same app. */
+    private fun sourcePackage(): String {
+        val p = try { referrer?.takeIf { it.scheme == "android-app" }?.host } catch (_: Throwable) { null } ?: return ""
+        return if (p == packageName || p == "android" || p.contains("intentresolver") || p.contains("systemui")) "" else p
     }
 
     /** Hands the files (or text) to Android's Quick Share, for phones without UniCosystem. */
@@ -359,8 +415,9 @@ class ShareActivity : OverlayActivity() {
         web = wv
         frame.addView(wv, FrameLayout.LayoutParams(-1, -1))
         val perf = when (Prefs.int("air_latency", 0)) { 1 -> "high"; 2 -> "low"; else -> "balanced" }
-        wv.loadUrl(AirWeb.url("share.html", "perf=$perf"))
+        wv.loadUrl(AirWeb.url("share.html", "perf=$perf&hold=1"))
         body.add(frame, h = 230.dpi, bottom = 14)
+        countdown(frame)
 
         val row = hbox()
         row.add(GlassButton(this, "Cancel") { finish() }, w = 0, weight = 1f, right = 10)

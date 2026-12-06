@@ -37,12 +37,14 @@ object Msg {
     const val THUMB_REQ = 0x43
     const val THUMB_RESP = 0x44
 
-    const val PAIR_REQ = 0x50
-    const val PAIR_ACCEPT = 0x51
+    // 0x50, 0x51 and 0x53 were the old "compare the 6 digits" pairing; no longer accepted.
     const val PAIR_DENY = 0x52
-    const val PAIR_SECRET = 0x53
     const val AUTH = 0x54
     const val AUTH_FAIL = 0x55
+    /** Joiner -> host: byte kind (1 code, 2 QR), bytes proof. Only accepted while a code is on screen. */
+    const val PAIR_CODE = 0x56
+    /** Host -> joiner: bytes host proof, bytes 32-byte pairing secret. */
+    const val PAIR_OK = 0x57
 
     const val SPEAKER = 0x60
 
@@ -53,13 +55,19 @@ object Msg {
     const val CAM_FRAME = 0x64
     const val AUDIO_FRAME = 0x65
 
+    // v2.2
+    /** Floating window sent to another screen: video frames of a virtual display (like SCREEN_FRAME). */
+    const val WIN_FRAME = 0x70
+    const val WIN_CFG = 0x71
+    const val WIN_INPUT = 0x72
+
     /**
      * Send priority. 0 = input / control (always first), 1 = live media and state,
      * 2 = bulk data. Messages that must stay in order with bulk data (FILE_END after the last
      * FILE_CHUNK) share the bulk lane.
      */
     fun priority(type: Int): Int = when (type) {
-        SCREEN_FRAME, SCREEN_CFG, CAM_FRAME, AUDIO_FRAME, STATE -> 1
+        SCREEN_FRAME, SCREEN_CFG, CAM_FRAME, AUDIO_FRAME, STATE, WIN_FRAME, WIN_CFG -> 1
         FILE_CHUNK, FILE_END, FILE_CANCEL, THUMB_RESP, LS_RESP -> 2
         else -> 0
     }

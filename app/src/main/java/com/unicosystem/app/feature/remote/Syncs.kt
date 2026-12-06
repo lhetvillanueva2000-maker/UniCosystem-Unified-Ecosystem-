@@ -189,6 +189,11 @@ object Syncs {
             }
         }
         for (p in peers) { if (p.info.battery >= 0) lastBattery[p.peerId] = p.info.battery; lastCharging[p.peerId] = p.info.charging }
+        // battery of linked devices on the island
+        val summary = peers.filter { it.info.battery >= 0 }.joinToString(" · ") { "${it.peerName} ${it.info.battery}%${if (it.info.charging) "⚡" else ""}" }
+        for (p in peers) IslandController.peerBattery(p.peerId, p.peerName, p.info.battery, p.info.charging, summary)
+        for (id in knownPeers.keys) if (id !in now) IslandController.clearPeerBattery(id)
+        for (p in peers) Prefs.set("last_batt_${p.peerId}", p.info.battery)
         knownPeers = now
     }
 

@@ -11,8 +11,8 @@ android {
         applicationId = "com.unicosystem.app"
         minSdk = 30
         targetSdk = 34
-        versionCode = 21
-        versionName = "2.1.0"
+        versionCode = 22
+        versionName = "2.2.0"
     }
 
     buildTypes {
@@ -55,4 +55,6 @@ dependencies {
     // Shizuku: privileged (adb-level) access without root. Everything else is plain Android framework.
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+    // QR codes for pairing (show and scan). Pure Java, no Google Play services.
+    implementation("com.google.zxing:core:3.5.3")
 }

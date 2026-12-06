@@ -54,6 +54,10 @@ object IslandConfig {
     var showNotifs: Boolean get() = Prefs.bool("isl_notif", true); set(v) = Prefs.set("isl_notif", v)
     var showBluetooth: Boolean get() = Prefs.bool("isl_bt", true); set(v) = Prefs.set("isl_bt", v)
     var showEco: Boolean get() = Prefs.bool("isl_eco", true); set(v) = Prefs.set("isl_eco", v)
+    /** Show your other devices' battery on the island when it gets low. */
+    var showPeerBattery: Boolean get() = Prefs.bool("isl_peer_batt", true); set(v) = Prefs.set("isl_peer_batt", v)
+    /** "Low" for [showPeerBattery], in percent. */
+    var peerBatteryLow: Int get() = Prefs.int("isl_peer_low", 20); set(v) = Prefs.set("isl_peer_low", v)
     var showTimers: Boolean get() = Prefs.bool("isl_timer", true); set(v) = Prefs.set("isl_timer", v)
     var showNav: Boolean get() = Prefs.bool("isl_nav", true); set(v) = Prefs.set("isl_nav", v)
     var showTorch: Boolean get() = Prefs.bool("isl_torch", true); set(v) = Prefs.set("isl_torch", v)

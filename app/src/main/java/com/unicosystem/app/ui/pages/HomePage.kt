@@ -42,6 +42,8 @@ class HomePage(ctx: Context) : Page(ctx) {
     private val bat = stat("Battery")
     private val thermal = stat("Thermal")
     private val setupHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    private val handoffHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    private val handoffListener: () -> Unit = { Ui.post { if (live) buildHandoff() } }
     private var live = false
 
     private val hubListener = object : Hub.Listener { override fun onPeersChanged() { refresh() } }
@@ -73,6 +75,7 @@ class HomePage(ctx: Context) : Page(ctx) {
         c.add(hero, bottom = 16)
 
         c.add(setupHolder)
+        c.add(handoffHolder)
 
         // quick actions
         c.add(sectionLabel("Quick actions"), bottom = 10)
@@ -90,9 +93,7 @@ class HomePage(ctx: Context) : Page(ctx) {
             pickDevice(ctx, host, "Send to…") { host.pickFiles(it) }
         })
         grid.addView(tile(Icon.CONTROL, "Control a device") { host.selectTab(MainActivity.TAB_CONTROL) })
-        grid.addView(tile(Icon.LOCATION, "Find a device") {
-            pickDevice(ctx, host, "Find which device?") { com.unicosystem.app.feature.remote.Remote.findDevice(ctx, it) { msg -> host.toast(msg) } }
-        })
+        grid.addView(tile(Icon.LOCATION, "Find a device") { host.push(FindPage(ctx)) })
         grid.addView(tile(Icon.TOOLS, "All tools") { host.selectTab(MainActivity.TAB_TOOLS) })
         grid.addView(tile(Icon.HAND, "Gestures Studio") { host.push(GesturesPage(ctx)) })
         grid.addView(tile(Icon.BOLT, "Clean memory") {
@@ -150,7 +151,28 @@ class HomePage(ctx: Context) : Page(ctx) {
             stateLabel.text = if (EcosystemService.running) "● Online" else "○ Offline"
             stateLabel.setTextColor(if (EcosystemService.running) Theme.GOOD else Theme.TEXT3)
             buildSetupCard()
+            buildHandoff()
         }
+    }
+
+    /** "Continue where you left off": what you were doing on your other devices (Handoff). */
+    private fun buildHandoff() {
+        handoffHolder.removeAllViews()
+        val items = com.unicosystem.app.feature.handoff.Handoff.available().take(4)
+        if (items.isEmpty()) return
+        handoffHolder.add(sectionLabel("Continue where you left off"), bottom = 10)
+        for ((p, a) in items) {
+            val ho = com.unicosystem.app.feature.handoff.Handoff
+            val icon = when (a.kind) { ho.WEB -> Icon.LINK; ho.NOTE -> Icon.PEN; ho.VIDEO -> Icon.PLAY; else -> Icon.MUSIC }
+            val sub = "${ho.label(a.kind)} on ${p.peerName}" + (if (a.app.isNotEmpty()) " · ${a.app}" else "") +
+                " · " + android.text.format.DateUtils.getRelativeTimeSpanString(a.at, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS)
+            val r = GlassRow(ctx, icon, a.title, sub, IconView(ctx, Icon.CHEVRON, Theme.TEXT3, 16f).also { it.layoutParams = LinearLayout.LayoutParams(18.dpi, 18.dpi) })
+            r.titleView.maxLines = 2
+            r.pressable = true
+            r.setOnClickListener { host.toast(ho.continueHere(ctx, p.peerId, p.acts.indexOf(a).coerceAtLeast(0))); buildHandoff() }
+            handoffHolder.add(r, bottom = 8)
+        }
+        handoffHolder.add(View(ctx), h = 8.dpi)
     }
 
     private fun buildSetupCard() {
@@ -183,6 +205,7 @@ class HomePage(ctx: Context) : Page(ctx) {
         live = true
         Hub.listeners.add(hubListener)
         Priv.listeners.add(privListener)
+        com.unicosystem.app.feature.handoff.Handoff.listeners.add(handoffListener)
         refresh()
         pulseTick.run()
     }
@@ -191,5 +214,6 @@ class HomePage(ctx: Context) : Page(ctx) {
         live = false
         Hub.listeners.remove(hubListener)
         Priv.listeners.remove(privListener)
+        com.unicosystem.app.feature.handoff.Handoff.listeners.remove(handoffListener)
     }
 }

@@ -15,6 +15,8 @@ object Notif {
     const val CH_TIMER = "uni_timer"
     const val CH_FIND = "uni_find"
     const val CH_VOICE = "uni_voice"
+    /** Island events handed to a separate island app (Dynamic Island, Material Capsule…). */
+    const val CH_ISLAND = "uni_island"
 
     const val ID_SERVICE = 1001
     const val ID_SCREEN = 1002
@@ -53,6 +55,14 @@ object Notif {
             NotificationChannel(CH_FIND, "Find my device", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "Shown while another device makes this one ring"
                 setSound(null, null)
+            }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_ISLAND, "Island events", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Your other devices, their battery, transfers and Handoff, for the island app you use"
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
             }
         )
         ensureVoice(ctx)

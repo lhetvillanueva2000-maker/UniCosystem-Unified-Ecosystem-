@@ -295,7 +295,7 @@ class IslandView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
         if (prog < 0.55f) {
             val a = (1f - prog / 0.55f).coerceIn(0f, 1f) * sw
             drawCollapsed(c, card, left, a)
-            if (IslandConfig.showProgress && card.progress >= 0f && card.kind != CardKind.CHARGING) {
+            if (IslandConfig.showProgress && card.progress >= 0f && card.kind != CardKind.CHARGING && card.kind != CardKind.BATTERY) {
                 fillP.color = Theme.withAlpha(if (card.tint != 0) card.tint else Theme.WHITE, 0.85f * a)
                 val pl = left + r * 0.6f; val pr = left + cw - r * 0.6f
                 c.drawRoundRect(pl, ch - 3f.dp, pl + (pr - pl) * card.progress.coerceIn(0f, 1f), ch - 1.4f.dp, 1f.dp, 1f.dp, fillP)
@@ -422,12 +422,14 @@ class IslandView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
         CardKind.TORCH -> Icon.FLASHLIGHT
         CardKind.RINGER -> Icon.BELL
         CardKind.UNLOCK -> Icon.LOCK
+        CardKind.BATTERY -> Icon.BATTERY
     }
 
     private fun glyphColor(card: IslandCard): Int = when (card.kind) {
         CardKind.CHARGING, CardKind.CALL -> Theme.GOOD
         CardKind.TIMER, CardKind.CHRONO, CardKind.TORCH -> Theme.WARN
         CardKind.RINGER -> when (card.number) { 0 -> Theme.BAD; 1 -> Theme.WARN; else -> Theme.WHITE }
+        CardKind.BATTERY -> if (card.number <= 10) Theme.BAD else Theme.WARN
         else -> if (card.tint != 0) card.tint else Theme.WHITE
     }
 
@@ -496,6 +498,7 @@ class IslandView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
         when (card.kind) {
             CardKind.MEDIA -> equalizer(c, rx - 10f.dp, cy, card.playing, a, if (card.tint != 0) card.tint else Theme.accent)
             CardKind.CHARGING -> { text.color = Theme.withAlpha(Theme.GOOD, a); c.drawText(card.title, rx, ty, text) }
+            CardKind.BATTERY -> { text.color = Theme.withAlpha(glyphColor(card), a); c.drawText(card.title, rx, ty, text) }
             CardKind.CALL -> { text.color = Theme.withAlpha(Theme.GOOD, a); c.drawText(callText(card), rx, ty, text) }
             CardKind.TIMER -> { text.color = Theme.withAlpha(Theme.WARN, a); c.drawText(timerText(card), rx, ty, text) }
             CardKind.CHRONO -> { text.color = Theme.withAlpha(Theme.WARN, a); c.drawText(chronoText(card), rx, ty, text) }
@@ -589,14 +592,14 @@ class IslandView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
                     pill(c, rgt - 50f.dp, cy, 54f.dp, Theme.GOOD, "accept", Icon.PHONE, a)
                 } else pill(c, rgt - 50f.dp, cy, 54f.dp, Theme.BAD, "end", Icon.CLOSE, a)
             }
-            CardKind.CHARGING -> {
+            CardKind.CHARGING, CardKind.BATTERY -> {
                 val cx = l + 32f.dp
                 val cy = 52f.dp
                 val pct = card.progress.coerceIn(0f, 1f)
                 strokeP.strokeWidth = 5f.dp
                 strokeP.color = Theme.withAlpha(Theme.WHITE, 0.18f * a)
                 c.drawCircle(cx, cy, 26f.dp, strokeP)
-                strokeP.color = Theme.withAlpha(Theme.GOOD, a)
+                strokeP.color = Theme.withAlpha(if (card.kind == CardKind.BATTERY) glyphColor(card) else Theme.GOOD, a)
                 rect.set(cx - 26f.dp, cy - 26f.dp, cx + 26f.dp, cy + 26f.dp)
                 c.drawArc(rect, -90f, 360f * pct, false, strokeP)
                 text.typeface = Theme.medium; text.textSize = 14f.sp; text.textAlign = Paint.Align.CENTER

@@ -10,7 +10,6 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
-import java.net.Socket
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
@@ -21,18 +20,25 @@ interface LinkCallbacks {
     fun onEstablished(link: PeerLink)
     fun onClosed(link: PeerLink, wasEstablished: Boolean)
     fun onMessage(link: PeerLink, type: Int, body: ByteArray)
-    fun onPairPrompt(link: PeerLink, code: String, incoming: Boolean)
+    /** A pairing with a one-time code finished ([ok]) or was refused. */
     fun onPairFinished(link: PeerLink, ok: Boolean)
+    /** Host side: someone tried a wrong code. */
+    fun onPairRefused(link: PeerLink) {}
+    /** Joiner side: the other device said the code is wrong. */
+    fun onCodeRejected(link: PeerLink) {}
+    /** Our stored pairing was not accepted by the other device (it forgot us). */
+    fun onAuthRejected(link: PeerLink) {}
 }
 
 /**
- * One TCP connection to another device.
+ * One connection to another device, over Wi-Fi (TCP) or Bluetooth (see [Wire]).
  *
  * Handshake: plaintext HELLO (ephemeral EC key + nonce) -> ECDH + HKDF -> everything after that is
  * AES-GCM sealed. Then either an HMAC proof with the stored pairing secret (known device) or a
- * first-time pairing where both users compare the same 6-digit code (like Bluetooth numeric compare).
+ * first-time pairing with a one-time code shown on the other device ([PairCodes]). A device that
+ * has neither is dropped: unpaired devices can't send anything but a pairing proof.
  */
-class PeerLink(val socket: Socket, val initiator: Boolean, private val cb: LinkCallbacks) {
+class PeerLink(val wire: Wire, val initiator: Boolean, private val cb: LinkCallbacks) {
     private class Out(val type: Int, val body: ByteArray, val droppable: Boolean)
 
     @Volatile var peerId: String = ""
@@ -40,7 +46,11 @@ class PeerLink(val socket: Socket, val initiator: Boolean, private val cb: LinkC
     @Volatile var established = false
     @Volatile var rttMs: Long = -1
     @Volatile var info: PeerInfo = PeerInfo()
-    val remoteIp: String = socket.inetAddress?.hostAddress ?: ""
+    val remoteIp: String = wire.address
+    /** True when this link runs over Bluetooth only (slower; some features won't be smooth). */
+    val viaBluetooth: Boolean get() = wire.bluetooth
+    private val startedAt = System.currentTimeMillis()
+    @Volatile private var lastRx = System.currentTimeMillis()
     val txBytes = AtomicLong()
     val rxBytes = AtomicLong()
 
@@ -51,12 +61,8 @@ class PeerLink(val socket: Socket, val initiator: Boolean, private val cb: LinkC
     private val ready = Semaphore(0)
     private var channel: SecureChannel? = null
     private var transcript = ByteArray(0)
-    private var code = ""
-
-    private var localAccepted = false
-    private var remoteAccepted = false
-    private var pairing = false
-    private var secretIssued = false
+    /** Joiner side: waiting for PAIR_OK after sending a code proof. */
+    @Volatile private var codeSent = false
 
     /** Everything waiting to be written. */
     val queued: Int get() = laneSize[0].get() + laneSize[1].get() + laneSize[2].get()
@@ -96,7 +102,7 @@ class PeerLink(val socket: Socket, val initiator: Boolean, private val cb: LinkC
 
     fun close() {
         if (!closed.compareAndSet(false, true)) return
-        try { socket.close() } catch (_: Throwable) {}
+        wire.close()
         for (i in 0..2) { lanes[i].clear(); laneSize[i].set(0) }
         ready.release(64)
         cb.onClosed(this, established)
@@ -110,7 +116,7 @@ class PeerLink(val socket: Socket, val initiator: Boolean, private val cb: LinkC
         val bos = ByteArrayOutputStream()
         val o = DataOutputStream(bos)
         o.writeInt(MAGIC)
-        o.writeByte(1)
+        o.writeByte(2)
         o.writeUTF(Prefs.deviceId)
         o.writeUTF(Prefs.deviceName)
         o.writeShort(pub.size)
@@ -122,12 +128,9 @@ class PeerLink(val socket: Socket, val initiator: Boolean, private val cb: LinkC
     private fun runLink() {
         var inp: DataInputStream? = null
         try {
-            socket.tcpNoDelay = true
-            socket.soTimeout = 120_000
-            try { socket.sendBufferSize = SOCKET_BUFFER; socket.receiveBufferSize = SOCKET_BUFFER } catch (_: Throwable) {}
-            try { socket.trafficClass = 0x10 } catch (_: Throwable) {}
-            inp = DataInputStream(BufferedInputStream(socket.getInputStream(), 128 * 1024))
-            val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 128 * 1024))
+            wire.tune()
+            inp = DataInputStream(BufferedInputStream(wire.input, 128 * 1024))
+            val out = DataOutputStream(BufferedOutputStream(wire.output, 128 * 1024))
 
             val kp = Crypto.newKeyPair()
             val hello = buildHello(kp.public.encoded, Crypto.random(16))
@@ -155,14 +158,17 @@ class PeerLink(val socket: Socket, val initiator: Boolean, private val cb: LinkC
             val k1 = keys.copyOfRange(0, 32)
             val k2 = keys.copyOfRange(32, 64)
             channel = if (initiator) SecureChannel(k1, k2) else SecureChannel(k2, k1)
-            code = Crypto.shortAuthString(transcript)
 
             Thread({ writerLoop(out) }, "uni-write-" + remoteIp).also { it.isDaemon = true }.start()
 
             if (initiator) {
                 val secret = Pairing.secretFor(peerId)
                 if (secret != null) send(Msg.AUTH, Crypto.hmac(secret, "I".toByteArray(), transcript))
-                else beginPairing()
+                else if (!sendCodeProof()) {
+                    Diag.log("link", "$peerName isn't paired with this device: pair with a code first")
+                    close()
+                    return
+                }
             }
 
             while (!closed.get()) {
@@ -171,6 +177,7 @@ class PeerLink(val socket: Socket, val initiator: Boolean, private val cb: LinkC
                 val buf = ByteArray(len)
                 inp.readFully(buf)
                 rxBytes.addAndGet(len.toLong() + 4)
+                lastRx = System.currentTimeMillis()
                 val plain = channel!!.open(buf) ?: throw IllegalStateException("authentication failure")
                 if (plain.isEmpty()) continue
                 val type = plain[0].toInt() and 0xFF
@@ -188,7 +195,12 @@ class PeerLink(val socket: Socket, val initiator: Boolean, private val cb: LinkC
         try {
             while (!closed.get()) {
                 if (!ready.tryAcquire(4, TimeUnit.SECONDS)) {
-                    if (established) writeFrame(out, Msg.PING, PacketWriter().long(System.currentTimeMillis()).build())
+                    val now = System.currentTimeMillis()
+                    // A device that hasn't proven who it is within 45 s is dropped, and a link that
+                    // went quiet (Bluetooth has no read timeout) is closed so it can reconnect.
+                    if (!established && now - startedAt > 45_000) { Diag.log("link", "handshake timed out ${peerName.ifEmpty { remoteIp }}"); close(); break }
+                    if (established && now - lastRx > 25_000) { Diag.log("link", "${peerName} went quiet"); close(); break }
+                    if (established) writeFrame(out, Msg.PING, PacketWriter().long(now).build())
                     continue
                 }
                 val o = nextOut() ?: continue
@@ -212,47 +224,28 @@ class PeerLink(val socket: Socket, val initiator: Boolean, private val cb: LinkC
         out.writeInt(sealed.size)
         out.write(sealed)
         txBytes.addAndGet(sealed.size.toLong() + 4)
-        if (type == Msg.PING || type == Msg.PONG || type == Msg.AUTH || type == Msg.PAIR_REQ) out.flush()
+        if (type == Msg.PING || type == Msg.PONG || type == Msg.AUTH || type == Msg.PAIR_CODE || type == Msg.PAIR_OK || type == Msg.PAIR_DENY) out.flush()
     }
 
     // ---------------------------------------------------------------------------------------
 
-    private fun beginPairing() {
-        pairing = true
-        if (initiator) send(Msg.PAIR_REQ)
-        cb.onPairPrompt(this, code, !initiator)
+    /** Joiner side: proves we know the code the other device is showing. False when not joining. */
+    private fun sendCodeProof(): Boolean {
+        val p = PairCodes.joinFor(peerId, transcript) ?: return false
+        codeSent = true
+        send(Msg.PAIR_CODE, PacketWriter().byte(p.first).bytes(p.second).build())
+        return true
     }
 
-    /** Called from the UI after the user compared the codes. */
-    fun answerPair(accept: Boolean) {
-        if (!pairing) return
-        if (!accept) {
-            send(Msg.PAIR_DENY)
-            cb.onPairFinished(this, false)
-            Thread({ try { Thread.sleep(300) } catch (_: Throwable) {}; close() }).start()
-            return
-        }
-        localAccepted = true
-        send(Msg.PAIR_ACCEPT)
-        maybeFinishPairing()
-    }
-
-    private fun maybeFinishPairing() {
-        if (!initiator && localAccepted && remoteAccepted && !secretIssued) {
-            secretIssued = true
-            val secret = Crypto.random(32)
-            Pairing.save(peerId, peerName, secret)
-            send(Msg.PAIR_SECRET, secret)
-            pairing = false
-            markEstablished()
-            cb.onPairFinished(this, true)
-        }
+    private fun refuse() {
+        send(Msg.PAIR_DENY)
+        Thread({ try { Thread.sleep(400) } catch (_: Throwable) {}; close() }, "uni-refuse").also { it.isDaemon = true }.start()
     }
 
     private fun markEstablished() {
         if (established) return
         established = true
-        try { socket.soTimeout = 25_000 } catch (_: Throwable) {}
+        wire.readTimeout(25_000)
         cb.onEstablished(this)
     }
 
@@ -270,7 +263,11 @@ class PeerLink(val socket: Socket, val initiator: Boolean, private val cb: LinkC
                 }
                 if (!initiator) {
                     val expect = Crypto.hmac(secret, "I".toByteArray(), transcript)
-                    if (!Crypto.equalsConstTime(expect, body)) { Diag.log("link", "bad proof from $peerName"); close(); return }
+                    if (!Crypto.equalsConstTime(expect, body)) {
+                        // An old pairing that no longer matches: let it re-pair with the code on screen.
+                        if (PairCodes.isOpen) { send(Msg.AUTH_FAIL); return }
+                        Diag.log("link", "bad proof from $peerName"); close(); return
+                    }
                     send(Msg.AUTH, Crypto.hmac(secret, "R".toByteArray(), transcript))
                     markEstablished()
                 } else {
@@ -281,23 +278,50 @@ class PeerLink(val socket: Socket, val initiator: Boolean, private val cb: LinkC
             }
             Msg.AUTH_FAIL -> {
                 if (initiator && !established) {
-                    Pairing.forget(peerId)
-                    beginPairing()
+                    // They don't know us any more. Only re-pair if the user is pairing with a code
+                    // right now; never throw away our own pairing because someone said so.
+                    if (!sendCodeProof()) { cb.onAuthRejected(this); close() }
                 }
             }
-            Msg.PAIR_REQ -> if (!initiator && !established && !pairing) beginPairing()
-            Msg.PAIR_ACCEPT -> {
-                if (pairing) { remoteAccepted = true; maybeFinishPairing() }
+            Msg.PAIR_CODE -> {
+                if (initiator || established) return
+                val r = PacketReader(body)
+                val kind = r.byte()
+                val proof = r.bytes()
+                val key = PairCodes.hostVerify(Prefs.deviceId, kind, proof, transcript, peerName)
+                if (key == null) {
+                    Diag.log("link", "refused pairing from ${peerName.ifEmpty { remoteIp }}: no code on screen or wrong code")
+                    cb.onPairRefused(this)
+                    refuse()
+                    return
+                }
+                val secret = Crypto.random(32)
+                Pairing.save(peerId, peerName, secret)
+                PairCodes.hostPaired()
+                send(Msg.PAIR_OK, PacketWriter().bytes(PairCodes.hostProof(key, transcript)).bytes(secret).build())
+                markEstablished()
+                cb.onPairFinished(this, true)
+            }
+            Msg.PAIR_OK -> {
+                if (!initiator || established || !codeSent) return
+                val key = PairCodes.joinKey(peerId) ?: run { close(); return }
+                val r = PacketReader(body)
+                val proof = r.bytes()
+                val secret = r.bytes()
+                if (!Crypto.equalsConstTime(PairCodes.hostProof(key, transcript), proof) || secret.size != 32) {
+                    Diag.log("link", "$peerName didn't prove it showed the code"); close(); return
+                }
+                Pairing.save(peerId, peerName, secret)
+                PairCodes.stopJoin()
+                codeSent = false
+                markEstablished()
+                cb.onPairFinished(this, true)
             }
             Msg.PAIR_DENY -> {
-                if (pairing) { cb.onPairFinished(this, false); close() }
-            }
-            Msg.PAIR_SECRET -> {
-                if (initiator && pairing && localAccepted && body.size == 32) {
-                    Pairing.save(peerId, peerName, body)
-                    pairing = false
-                    markEstablished()
-                    cb.onPairFinished(this, true)
+                if (initiator && codeSent && !established) {
+                    PairCodes.join?.denied?.add(peerId)
+                    cb.onCodeRejected(this)
+                    close()
                 }
             }
             else -> if (established) cb.onMessage(this, type, body)

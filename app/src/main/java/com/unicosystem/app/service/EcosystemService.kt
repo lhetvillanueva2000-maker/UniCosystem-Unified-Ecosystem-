@@ -15,7 +15,6 @@ import com.unicosystem.app.core.Perms
 import com.unicosystem.app.core.Prefs
 import com.unicosystem.app.core.formatBytes
 import com.unicosystem.app.core.net.Hub
-import com.unicosystem.app.core.net.PendingPair
 import com.unicosystem.app.feature.clipboard.ClipboardSync
 import com.unicosystem.app.feature.display.DisplayController
 import com.unicosystem.app.feature.files.FileTransfer
@@ -59,27 +58,35 @@ class EcosystemService : Service() {
         }
     }
 
+    private val btLinks = HashSet<String>()
+
+    private val shortcutsListener: () -> Unit = {
+        com.unicosystem.app.core.Ui.post {
+            com.unicosystem.app.feature.shortcuts.Widgets.refreshAll(this)
+            com.unicosystem.app.feature.shortcuts.Tiles.refreshAll(this)
+        }
+    }
+
     private val hubListener = object : Hub.Listener {
         override fun onPeersChanged() {
             val ids = Hub.peers().map { it.peerId }.toSet()
-            for (id in ids - lastPeerIds) Hub.link(id)?.let { IslandController.eco("Linked", it.peerName) }
+            for (id in ids - lastPeerIds) Hub.link(id)?.let {
+                if (it.viaBluetooth) IslandController.eco("${it.peerName} · Bluetooth only", "Works, but slower and less smooth than Wi-Fi")
+                else IslandController.eco("Linked", it.peerName)
+            }
+            // a link that moved from Bluetooth to Wi-Fi
+            for (l in Hub.peers()) {
+                val was = btLinks.contains(l.peerId)
+                if (was && !l.viaBluetooth && l.peerId in lastPeerIds) IslandController.eco("${l.peerName} · back on Wi-Fi", "Everything is fast again")
+            }
+            btLinks.clear(); for (l in Hub.peers()) if (l.viaBluetooth) btLinks.add(l.peerId)
             lastPeerIds = ids
             refreshNotification()
+            com.unicosystem.app.core.Ui.post { com.unicosystem.app.feature.shortcuts.Widgets.refreshDevices(this@EcosystemService, force = true) }
         }
 
-        override fun onPairPrompt(p: PendingPair) {
-            if (!MainActivity.visible) {
-                val pi = PendingIntent.getActivity(
-                    this@EcosystemService, 11, Intent(this@EcosystemService, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                )
-                val n = Notif.builder(this@EcosystemService, Notif.CH_ALERT)
-                    .setSmallIcon(android.R.drawable.ic_dialog_info)
-                    .setContentTitle("Pair with ${p.link.peerName}?")
-                    .setContentText("Code ${p.code}. Open UniCosystem and check it matches.")
-                    .setContentIntent(pi).setAutoCancel(true).build()
-                Notif.notify(this@EcosystemService, Notif.ID_ALERT_BASE + 2, n)
-            }
+        override fun onPairFinished(name: String, ok: Boolean) {
+            if (ok) IslandController.eco("Paired", name)
         }
     }
 
@@ -93,12 +100,19 @@ class EcosystemService : Service() {
                 lastProgress.remove(t.id)
                 if (t.failed) { Notif.cancel(this@EcosystemService, id); return }
                 val open = FileTransfer.openIntent(t)
+                if (com.unicosystem.app.feature.files.Shared.fileReceived(this@EcosystemService, open)) {
+                    IslandController.eco("Opened", t.name)
+                    return
+                }
                 val b = Notif.builder(this@EcosystemService, Notif.CH_TRANSFER)
                     .setSmallIcon(android.R.drawable.stat_sys_download_done)
                     .setContentTitle("Received ${t.name}")
                     .setContentText("From ${t.peerName} · ${formatBytes(t.size)}")
                     .setAutoCancel(true)
-                if (open != null) b.setContentIntent(PendingIntent.getActivity(this@EcosystemService, id, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                if (open != null) {
+                    val pi = PendingIntent.getActivity(this@EcosystemService, id, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                    b.setContentIntent(pi).addAction(Notification.Action.Builder(null, "Open", pi).build())
+                }
                 Notif.notify(this@EcosystemService, id, b.build())
                 IslandController.eco("Received", t.name) { open?.let { startActivity(it) } }
                 return
@@ -143,6 +157,15 @@ class EcosystemService : Service() {
         Hub.start(this)
         Hub.listeners.add(hubListener)
         ClipboardSync.start(this)
+        com.unicosystem.app.feature.handoff.Handoff.start(this)
+        com.unicosystem.app.feature.remote.FindNet.start(this)
+        com.unicosystem.app.feature.island.ExternalIsland.watch(this) { syncModules(this) }
+        com.unicosystem.app.feature.windows.AppWindows.start(this)
+        com.unicosystem.app.feature.shortcuts.Widgets.init(this)
+        // other devices' battery news, for the "My devices" widget (at most every 20 s)
+        Hub.on(com.unicosystem.app.core.net.Msg.STATE) { _, _ -> com.unicosystem.app.core.Ui.post { com.unicosystem.app.feature.shortcuts.Widgets.refreshDevices(this) } }
+        com.unicosystem.app.feature.shortcuts.Shortcuts.listeners.add(shortcutsListener)
+        com.unicosystem.app.feature.windows.WinViewer.start(this)
         FileTransfer.start(this)
         FileTransfer.listeners.add(fileListener)
         RemoteFiles.start(this)
@@ -177,9 +200,11 @@ class EcosystemService : Service() {
     override fun onDestroy() {
         running = false
         Hub.listeners.remove(hubListener)
+        com.unicosystem.app.feature.shortcuts.Shortcuts.listeners.remove(shortcutsListener)
         FileTransfer.listeners.remove(fileListener)
         try { unregisterReceiver(batteryReceiver) } catch (_: Throwable) {}
         DisplayController.stop()
+        com.unicosystem.app.feature.windows.AppWindows.closeAll()
         ClipboardSync.stop()
         IslandController.stop()
         GestureService.stop(this)

@@ -62,6 +62,9 @@ open class DockView(ctx: Context, private val items: List<DockItem>, private val
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         rect.set(0f, 0f, w.toFloat(), h.toFloat())
+        // narrower slots (7 tabs on a small phone) get slightly smaller labels so they never collide
+        val slot = w.toFloat() / items.size
+        text.textSize = if (slot < 50f.dp) 9.5f.sp else 10.5f.sp
         pill.reset()
         pill.addRoundRect(rect, h / 2f, h / 2f, Path.Direction.CW)
         fill.shader = LinearGradient(0f, 0f, 0f, h.toFloat(),

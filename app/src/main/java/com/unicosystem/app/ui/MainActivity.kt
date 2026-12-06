@@ -19,7 +19,6 @@ import com.unicosystem.app.core.dpi
 import com.unicosystem.app.core.Metrics
 import com.unicosystem.app.core.net.Hub
 import com.unicosystem.app.core.net.PeerLink
-import com.unicosystem.app.core.net.PendingPair
 import com.unicosystem.app.core.shizuku.Priv
 import com.unicosystem.app.feature.aod.AodConfig
 import com.unicosystem.app.feature.files.FileTransfer
@@ -59,8 +58,8 @@ class MainActivity : Activity(), AppHost {
         private const val REQ_FILES = 61
         private const val REQ_GIF = 62
         private const val REQ_DOC = 63
-        const val TAB_HOME = 0; const val TAB_DEVICES = 1; const val TAB_CONTROL = 2
-        const val TAB_TOOLS = 3; const val TAB_ISLAND = 4; const val TAB_MENU = 5
+        const val TAB_HOME = 0; const val TAB_DEVICES = 1; const val TAB_ALERTS = 2; const val TAB_CONTROL = 3
+        const val TAB_TOOLS = 4; const val TAB_ISLAND = 5; const val TAB_MENU = 6
     }
 
     private lateinit var root: FrameLayout
@@ -70,7 +69,7 @@ class MainActivity : Activity(), AppHost {
     private lateinit var aurora: AuroraView
     override lateinit var sheets: SheetLayer
 
-    private val tabs = arrayOfNulls<Page>(6)
+    private val tabs = arrayOfNulls<Page>(7)
     private var docCallback: ((List<Uri>) -> Unit)? = null
     private var tab = 0
     private var current: Page? = null
@@ -79,10 +78,8 @@ class MainActivity : Activity(), AppHost {
     private var splash: SplashView? = null
 
     private val hubListener = object : Hub.Listener {
-        override fun onPairPrompt(p: PendingPair) { showPair(p) }
         override fun onPairFinished(name: String, ok: Boolean) {
-            if (sheets.isOpen) sheets.dismiss()
-            toast(if (ok) "Paired with $name" else "Pairing with $name was cancelled")
+            toast(if (ok) "Paired with $name" else "Pairing with $name didn't finish")
         }
     }
 
@@ -101,7 +98,7 @@ class MainActivity : Activity(), AppHost {
 
         dock = DockView(
             this,
-            listOf(DockItem("Home", Icon.HOME), DockItem("Devices", Icon.DEVICES), DockItem("Control", Icon.CONTROL),
+            listOf(DockItem("Home", Icon.HOME), DockItem("Devices", Icon.DEVICES), DockItem("Alerts", Icon.BELL), DockItem("Control", Icon.CONTROL),
                 DockItem("Tools", Icon.TOOLS), DockItem("Island", Icon.ISLAND), DockItem("Menu", Icon.MENU)),
             { selectTab(it) }
         )
@@ -116,6 +113,25 @@ class MainActivity : Activity(), AppHost {
 
         showTab(0, 0)
         Ui.post { startupFlow() }
+        Ui.postDelayed(350) { handleOpen(intent) }
+    }
+
+    override fun onNewIntent(i: Intent) {
+        super.onNewIntent(i)
+        setIntent(i)
+        handleOpen(i)
+    }
+
+    /** Opened from a tile, a widget or Device controls: go straight to the right page. */
+    private fun handleOpen(i: Intent?) {
+        if (i == null) return
+        val what = i.getStringExtra("open") ?: if (i.action == "android.service.quicksettings.action.QS_TILE_PREFERENCES") "shortcuts" else return
+        i.removeExtra("open")
+        if (i.action == "android.service.quicksettings.action.QS_TILE_PREFERENCES") i.action = Intent.ACTION_MAIN
+        when (what) {
+            "shortcuts" -> { sheets.dismiss(); if (current !is com.unicosystem.app.ui.pages.ShortcutsPage) push(com.unicosystem.app.ui.pages.ShortcutsPage(this)) }
+            "devices" -> selectTab(TAB_DEVICES)
+        }
     }
 
     private fun startupFlow() {
@@ -180,6 +196,7 @@ class MainActivity : Activity(), AppHost {
         val p: Page = when (i) {
             TAB_HOME -> HomePage(this)
             TAB_DEVICES -> DevicesPage(this)
+            TAB_ALERTS -> com.unicosystem.app.ui.pages.AlertsPage(this)
             TAB_CONTROL -> ControlPage(this)
             TAB_TOOLS -> ToolsPage(this)
             TAB_ISLAND -> IslandPage(this)
@@ -312,23 +329,6 @@ class MainActivity : Activity(), AppHost {
         current?.onShow()
     }
 
-    // ---- pairing sheet -----------------------------------------------------------------------
-
-    private fun showPair(p: PendingPair) {
-        val s = SheetLayer.body(this)
-        s.add(heading(if (p.incoming) "${p.link.peerName} wants to pair" else "Pair with ${p.link.peerName}?"), bottom = 6)
-        s.add(body("Check that this code is exactly the same on both devices. If it is not, tap Cancel."), bottom = 18)
-        val code = p.code.substring(0, 3) + "  " + p.code.substring(3)
-        val tv = label(code, 40f, Theme.TEXT, Theme.light, android.view.Gravity.CENTER)
-        tv.letterSpacing = 0.12f
-        s.add(tv, bottom = 22, top = 4)
-        val row = hbox()
-        row.add(GlassButton(this, "Cancel") { p.link.answerPair(false); sheets.dismiss() }, w = 0, weight = 1f, right = 10)
-        row.add(GlassButton(this, "It matches", primary = true) { p.link.answerPair(true); toast("Waiting for the other device…") }, w = 0, weight = 1f)
-        s.add(row)
-        sheets.show(s)
-    }
-
     // ---- lifecycle ---------------------------------------------------------------------------
 
     override fun onResume() {
@@ -336,7 +336,6 @@ class MainActivity : Activity(), AppHost {
         visible = true
         Hub.listeners.add(hubListener)
         Priv.reconnect()
-        Hub.pendingPair?.let { showPair(it) }
         current?.onShow()
         (current?.view as? Scaffold)?.applyInsets()
     }

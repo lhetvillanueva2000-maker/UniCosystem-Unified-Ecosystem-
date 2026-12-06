@@ -36,5 +36,5 @@ class App : Application() {
 }
 
 object BuildInfo {
-    const val VERSION = "2.1.0"
+    const val VERSION = "2.2.0"
 }

@@ -55,6 +55,8 @@ object IslandController : IslandView.Host {
     private var view: IslandView? = null
     private var lp: WindowManager.LayoutParams? = null
     private var started = false
+    /** True while the built-in island is running. */
+    val isStarted: Boolean get() = started
     private var windowExpanded = false
     private var usingA11yWindow = false
     private var glass: IslandGlass? = null
@@ -92,6 +94,15 @@ object IslandController : IslandView.Host {
 
     fun start(ctx: Context) {
         app = ctx.applicationContext
+        // a separate island app is installed and switched on: hand everything to it instead
+        val ext = if (IslandConfig.enabled) ExternalIsland.chosen(app) else null
+        if (ext != null) {
+            stop()
+            ExternalIsland.relayTo = ext
+            Diag.log("island", "handing island events to $ext")
+            return
+        }
+        ExternalIsland.relayTo = null
         if (!IslandConfig.enabled || !Perms.canOverlay(app)) { stop(); return }
         if (started) { refresh(); return }
         started = true
@@ -112,6 +123,7 @@ object IslandController : IslandView.Host {
     }
 
     fun stop() {
+        ExternalIsland.relayTo = null
         if (!started) return
         started = false
         handler.removeCallbacksAndMessages(null)
@@ -272,6 +284,7 @@ object IslandController : IslandView.Host {
     }
 
     fun post(card: IslandCard) {
+        if (!started && ExternalIsland.on && ::app.isInitialized) { ExternalIsland.relay(app, card); return }
         handler.post {
             if (!started) return@post
             if (card.tint == 0) card.tint = tintOf(card.art ?: card.icon)
@@ -285,6 +298,7 @@ object IslandController : IslandView.Host {
     }
 
     fun removeCard(id: String) {
+        if (!started && ExternalIsland.on && ::app.isInitialized) { ExternalIsland.cancel(app, id); return }
         handler.post {
             cards.remove(id)
             syncView()
@@ -327,7 +341,7 @@ object IslandController : IslandView.Host {
     }
 
     fun eco(title: String, subtitle: String = "", onTap: (() -> Unit)? = null) {
-        if (!started || !IslandConfig.showEco) return
+        if ((!started && !ExternalIsland.on) || !IslandConfig.showEco) return
         val now = System.currentTimeMillis()
         post(IslandCard("eco", CardKind.ECO, CardPriority.ECO, title, subtitle, startedAt = now, expiresAt = now + 5500, onTap = onTap))
     }
@@ -335,13 +349,50 @@ object IslandController : IslandView.Host {
     fun test(title: String = "UniCosystem", subtitle: String = "Your Dynamic Island is working") {
         if (!::app.isInitialized) return
         if (!started) { start(app) }
+        if (!started && !ExternalIsland.on) return
         val now = System.currentTimeMillis()
         post(IslandCard("test", CardKind.TEST, CardPriority.ECO + 5, title, subtitle, startedAt = now, expiresAt = now + 6000))
     }
 
     /** Activities that stay on screen (these can sit in the bubble next to the island). */
     private val liveKinds = setOf(CardKind.MEDIA, CardKind.CALL, CardKind.TIMER, CardKind.CHRONO, CardKind.NAV,
-        CardKind.PROGRESS, CardKind.CHARGING, CardKind.TORCH)
+        CardKind.PROGRESS, CardKind.CHARGING, CardKind.TORCH, CardKind.BATTERY)
+
+    /**
+     * Battery of your other devices: while one of them is low and not charging it stays on the island
+     * (in the bubble next to another activity, or on its own). [others] is a short summary of every
+     * linked device's battery, shown when the card is opened.
+     */
+    fun peerBattery(peerId: String, name: String, pct: Int, charging: Boolean, others: String) {
+        if (!started && !ExternalIsland.on) return
+        val id = "pb:$peerId"
+        if (!IslandConfig.showPeerBattery || pct < 0 || charging || pct > IslandConfig.peerBatteryLow) {
+            if (cards.containsKey(id) || relayedBattery.remove(id)) removeCard(id); return
+        }
+        if (!started) {
+            // handed to another island app: only post when the number changes
+            if (relayedBatteryPct[id] == pct) return
+            relayedBatteryPct[id] = pct; relayedBattery.add(id)
+            post(IslandCard(id, CardKind.BATTERY, CardPriority.BATTERY, "$pct%", "$name battery low", progress = pct / 100f, number = pct,
+                startedAt = System.currentTimeMillis()).also { it.extra = others })
+            return
+        }
+        val c = cards[id] ?: IslandCard(id, CardKind.BATTERY, CardPriority.BATTERY, "$pct%", startedAt = System.currentTimeMillis())
+        val changed = c.number != pct || !cards.containsKey(id)
+        c.title = "$pct%"
+        c.subtitle = "$name battery low"
+        c.extra = others
+        c.number = pct
+        c.progress = pct / 100f
+        if (changed) post(c) else handler.post { view?.invalidate() }
+    }
+
+    fun clearPeerBattery(peerId: String) {
+        relayedBatteryPct.remove("pb:$peerId")
+        if (cards.containsKey("pb:$peerId") || relayedBattery.remove("pb:$peerId")) removeCard("pb:$peerId")
+    }
+    private val relayedBattery = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+    private val relayedBatteryPct = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     // ---- IslandView.Host ---------------------------------------------------------------------
 
@@ -692,6 +743,12 @@ object IslandController : IslandView.Host {
 
     /** Generic progress card (used for file transfers). [fraction] < 0 removes it. */
     fun progress(id: String, title: String, subtitle: String, fraction: Float) {
+        if (!started && ExternalIsland.on) {
+            if (fraction < 0f) removeCard("x:$id")
+            else post(IslandCard("x:$id", CardKind.PROGRESS, CardPriority.PROGRESS + 2, title, subtitle, progress = fraction.coerceIn(0f, 1f),
+                startedAt = System.currentTimeMillis(), expiresAt = if (fraction >= 1f) System.currentTimeMillis() + 2500 else 0L))
+            return
+        }
         if (!started) return
         if (fraction < 0f) { removeCard("x:$id"); return }
         val c = cards["x:$id"] ?: IslandCard("x:$id", CardKind.PROGRESS, CardPriority.PROGRESS + 2, title, subtitle, startedAt = System.currentTimeMillis())

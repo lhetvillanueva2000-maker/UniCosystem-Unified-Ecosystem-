@@ -56,9 +56,13 @@ object ClipboardSync {
     private fun enabled() = Prefs.moduleOn(Prefs.Module.CLIPBOARD, true)
 
     private fun onLocalChange() {
-        if (!enabled() || !Prefs.bool("clip_auto_send", true)) return
+        if (!enabled()) return
+        val local = readNow()
+        // Everything copied here goes into this device's history (shown on all your devices).
+        if (local != null && local.length <= maxChars && Crypto.sha256(local.toByteArray()).toHex() != lastHash) ClipHistory.add(local, "Copied here")
+        if (!Prefs.bool("clip_auto_send", true)) return
         if (Hub.peers().isEmpty()) return
-        val text = readNow()
+        val text = local
         if (text != null) { sendText(text); return }
         if (Prefs.bool("clip_bg_capture", true) && Perms.canOverlay(app)) grabWithFocus()
     }
@@ -75,7 +79,7 @@ object ClipboardSync {
         lastHash = h
         val pkt = PacketWriter().str(text).str(h).build()
         Hub.broadcast(Msg.CLIP, pkt)
-        ClipHistory.add(text, "Sent")
+        ClipHistory.add(text, "Copied here")
         Diag.log("clip", "sent ${text.length} chars")
     }
 
@@ -99,12 +103,27 @@ object ClipboardSync {
         val h = r.str()
         if (text.length > maxChars) return
         lastHash = h // prevents echoing it straight back
-        ClipHistory.add(text, "From ${link.peerName}")
+        ClipHistory.add(text, "From ${link.peerName}", link.peerName)
         Ui.post {
             try {
                 cm?.setPrimaryClip(ClipData.newPlainText("UniCosystem", text))
-                Toast.makeText(app, "Clipboard from ${link.peerName}", Toast.LENGTH_SHORT).show()
+                val sh = com.unicosystem.app.feature.files.Shared
+                if (sh.firstUrl(text) != null && com.unicosystem.app.feature.island.IslandController.isStarted)
+                    com.unicosystem.app.feature.island.IslandController.eco("Link copied from ${link.peerName}", "Tap to open it") { sh.openHere(app, sh.classify(text)) }
+                else Toast.makeText(app, "Clipboard from ${link.peerName}", Toast.LENGTH_SHORT).show()
             } catch (t: Throwable) { Diag.err("clip", "apply", t) }
+        }
+    }
+
+    /** Puts [text] on this device's clipboard (from the history, or another device's "paste here"). */
+    fun setLocal(text: String, quiet: Boolean = false) {
+        if (!started) return
+        lastHash = Crypto.sha256(text.toByteArray()).toHex()
+        Ui.post {
+            try {
+                cm?.setPrimaryClip(ClipData.newPlainText("UniCosystem", text))
+                if (!quiet) Toast.makeText(app, "Copied", Toast.LENGTH_SHORT).show()
+            } catch (t: Throwable) { Diag.err("clip", "set", t) }
         }
     }
 

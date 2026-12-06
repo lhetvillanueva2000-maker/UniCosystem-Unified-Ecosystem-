@@ -28,7 +28,7 @@ object Priv {
     enum class State { NOT_INSTALLED, NOT_RUNNING, NEEDS_PERMISSION, CONNECTING, READY }
 
     private const val REQ_CODE = 7421
-    private const val SERVICE_VERSION = 3
+    private const val SERVICE_VERSION = 5
     private const val SHIZUKU_PKG = "moe.shizuku.privileged.api"
 
     private lateinit var app: Context
@@ -194,6 +194,64 @@ object Priv {
             for (i in ids.indices) { p.writeInt(ids[i]); p.writeFloat(xs[i]); p.writeFloat(ys[i]) }
             p.writeLong(downTime); p.writeInt(0)
         } ?: return false
+        return try { r.readInt() == 1 } finally { r.recycle() }
+    }
+
+    // ---- app windows (virtual displays) --------------------------------------------------------
+
+    /** Creates a display [w] x [h] that renders into [surface]. Returns its id, or -1 and why. */
+    fun createDisplay(name: String, w: Int, h: Int, dpi: Int, surface: android.view.Surface?): Pair<Int, String> {
+        if (!isReady) return -1 to "Shizuku isn't running"
+        val r = transact(PrivService.TX_VD_CREATE) { p ->
+            p.writeString(name); p.writeInt(w); p.writeInt(h); p.writeInt(dpi)
+            if (surface != null) { p.writeInt(1); surface.writeToParcel(p, 0) } else p.writeInt(0)
+        } ?: return -1 to "The Shizuku helper didn't answer (restart Shizuku)"
+        return try { r.readInt() to (r.readString() ?: "") } catch (_: Throwable) { -1 to "Update needed: restart UniCosystem and Shizuku" } finally { r.recycle() }
+    }
+
+    fun displaySurface(id: Int, surface: android.view.Surface?): Boolean {
+        val r = transact(PrivService.TX_VD_SURFACE) { p ->
+            p.writeInt(id)
+            if (surface != null) { p.writeInt(1); surface.writeToParcel(p, 0) } else p.writeInt(0)
+        } ?: return false
+        return try { r.readInt() == 1 } finally { r.recycle() }
+    }
+
+    fun resizeDisplay(id: Int, w: Int, h: Int, dpi: Int): Boolean {
+        val r = transact(PrivService.TX_VD_RESIZE) { p -> p.writeInt(id); p.writeInt(w); p.writeInt(h); p.writeInt(dpi) } ?: return false
+        return try { r.readInt() == 1 } finally { r.recycle() }
+    }
+
+    fun releaseDisplay(id: Int) {
+        val r = transact(PrivService.TX_VD_RELEASE) { p -> p.writeInt(id) } ?: return
+        r.recycle()
+    }
+
+    /** Touch on display [display] (0 = the main screen). */
+    fun touchOn(display: Int, action: Int, ids: IntArray, xs: FloatArray, ys: FloatArray, downTime: Long): Boolean {
+        if (!isReady) return false
+        val r = transact(PrivService.TX_TOUCH) { p ->
+            p.writeInt(action); p.writeInt(ids.size)
+            for (i in ids.indices) { p.writeInt(ids[i]); p.writeFloat(xs[i]); p.writeFloat(ys[i]) }
+            p.writeLong(downTime); p.writeInt(display)
+        } ?: return false
+        return try { r.readInt() == 1 } finally { r.recycle() }
+    }
+
+    fun keyOn(display: Int, keyCode: Int): Boolean {
+        if (!isReady) return false
+        for (action in intArrayOf(0, 1)) {
+            val r = transact(PrivService.TX_KEY_DISPLAY) { it.writeInt(keyCode); it.writeInt(action); it.writeInt(display) } ?: return false
+            val ok = try { r.readInt() == 1 } finally { r.recycle() }
+            if (!ok) return false
+        }
+        return true
+    }
+
+    /** Types [text] on [display]; false when some letters have no key (use paste for those). */
+    fun textOn(display: Int, text: String): Boolean {
+        if (!isReady) return false
+        val r = transact(PrivService.TX_TEXT_DISPLAY) { it.writeString(text); it.writeInt(display) } ?: return false
         return try { r.readInt() == 1 } finally { r.recycle() }
     }
 
