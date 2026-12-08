@@ -10,9 +10,16 @@ name: Publish releases
 #
 # It takes a while the first time because it builds every version.
 # Running it again is safe: any version that already has a release is skipped.
+# "Only this version" publishes just one of them (the others are left alone).
 
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Only this version"
+        type: choice
+        default: all
+        options: [all, v1.0.0, v2.0.0, v2.1.0, v2.2.0]
 
 permissions:
   contents: write
@@ -41,7 +48,7 @@ jobs:
           - tag: v2.2.0
             sha: 6864f98fb93d0a4276a6c42b057c984cf2d66eda
             title: "UniCosystem 2.2.0 — links that open, app windows, shortcuts"
-            apk: "yes"
+            apk: "no"      # its notes link the original APK on MediaFire (same signature as installed copies)
 
     steps:
       - name: Check out the default branch (holds the release notes)
@@ -54,6 +61,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          ONLY="${{ inputs.only }}"
+          if [ -n "$ONLY" ] && [ "$ONLY" != "all" ] && [ "$ONLY" != "${{ matrix.tag }}" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Only $ONLY was asked for - skipping ${{ matrix.tag }}."
+            exit 0
+          fi
           if gh release view "${{ matrix.tag }}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
             echo "${{ matrix.tag }} already has a release - skipping it."
@@ -114,15 +127,6 @@ jobs:
 
           NOTES="notes/docs/release-notes/${TAG}.md"
           echo "Notes file: $NOTES ($(wc -c < "$NOTES") bytes)"
-
-          echo "--- what this token actually holds ---"
-          gh api "repos/$GITHUB_REPOSITORY" --jq '.permissions' || true
-          echo "--- what GitHub says the release endpoint needs ---"
-          gh api -i -X POST "repos/$GITHUB_REPOSITORY/releases" \
-            -f tag_name="diag-$TAG" -f target_commitish="${{ matrix.sha }}" \
-            -f name="diagnostic" -f body="diagnostic" 2>&1 \
-            | grep -iE "^HTTP/|x-accepted-github-permissions|x-oauth-scopes|x-github-request-id|\"message\"" || true
-          echo "--- end of diagnostics ---"
 
           if gh release create "${ARGS[@]}"; then
             echo "Published $TAG."
