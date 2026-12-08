@@ -19,9 +19,11 @@ import android.widget.FrameLayout
 import com.unicosystem.app.core.dp
 
 /**
- * A glass card. Two looks, switched live from Settings:
+ * A card. Its finish comes from the theme pack (Settings → Look & themes):
  *  - Frosted: calm, even milky surface with a thin edge.
  *  - Liquid: refractive edge light, inner glow and a specular sheen that follows your finger.
+ *  - Solid: an opaque flat panel. Outline: a hairline and nothing else. Neon: a lit inner edge.
+ * Only the two glass finishes blur what is behind them, so the others cost less to draw.
  */
 open class GlassPanel(ctx: Context) : FrameLayout(ctx) {
     var cornerDp = 24f
@@ -39,6 +41,7 @@ open class GlassPanel(ctx: Context) : FrameLayout(ctx) {
     private val inner = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val sheen = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val neon = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val base = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
     private val rect = RectF()
@@ -53,7 +56,7 @@ open class GlassPanel(ctx: Context) : FrameLayout(ctx) {
         clipChildren = true
         clipToOutline = true
         outlineProvider = object : ViewOutlineProvider() {
-            override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, cornerDp.dp) }
+            override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, Theme.corner(cornerDp).dp) }
         }
     }
 
@@ -63,10 +66,12 @@ open class GlassPanel(ctx: Context) : FrameLayout(ctx) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f) return
-        val liquid = Theme.liquid
+        val sf = Theme.surface
+        val pack = Theme.pack
         val d = density
         val a = Theme.withAlpha(Theme.WHITE, 1f)
-        if (liquid) {
+        neon.shader = null
+        if (sf == Surface.LIQUID) {
             fill.shader = LinearGradient(
                 0f, 0f, w, h,
                 intArrayOf(Theme.withAlpha(a, 0.15f * d), Theme.withAlpha(a, 0.04f * d), Theme.withAlpha(a, 0.09f * d)),
@@ -90,27 +95,58 @@ open class GlassPanel(ctx: Context) : FrameLayout(ctx) {
             )
         } else {
             fill.shader = null
-            fill.color = Theme.withAlpha(a, 0.085f * d)
-            edge.strokeWidth = 1f.dp
-            edge.shader = null
-            edge.color = Theme.withAlpha(a, 0.17f)
             sheen.shader = null
             glow.shader = null
+            edge.shader = null
+            edge.strokeWidth = 1f.dp
+            when (sf) {
+                Surface.SOLID -> {
+                    fill.color = Theme.mix(pack.surfaceColor, Theme.WHITE, (d - 1f).coerceIn(0f, 1f) * 0.06f)
+                    edge.color = Theme.withAlpha(a, 0.06f)
+                }
+                Surface.OUTLINE -> {
+                    fill.color = Theme.withAlpha(a, 0.02f * d)
+                    edge.color = pack.surfaceColor
+                }
+                Surface.NEON -> {
+                    val lit = if (tint != 0) tint else Theme.accent
+                    fill.color = Theme.withAlpha(pack.bg1, 0.55f)
+                    edge.strokeWidth = 1.2f.dp
+                    edge.shader = LinearGradient(0f, 0f, w, h,
+                        intArrayOf(Theme.withAlpha(lit, 0.95f), Theme.withAlpha(lit, 0.25f), Theme.withAlpha(lit, 0.75f)),
+                        floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+                    neon.strokeWidth = 6f.dp
+                    neon.shader = LinearGradient(0f, 0f, w, h,
+                        intArrayOf(Theme.withAlpha(lit, 0.16f), Theme.withAlpha(lit, 0.03f), Theme.withAlpha(lit, 0.12f)),
+                        floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+                }
+                else -> {   // FROSTED
+                    fill.color = Theme.withAlpha(a, 0.085f * d)
+                    edge.color = Theme.withAlpha(a, 0.17f)
+                }
+            }
         }
-        base.color = Theme.withAlpha(0xFF070C20.toInt(), 0.34f * d.coerceAtMost(1.4f))
+        base.color = when (sf) {
+            Surface.SOLID -> 0
+            Surface.OUTLINE -> Theme.withAlpha(pack.bg0, 0.35f * d.coerceAtMost(1.4f))
+            else -> Theme.withAlpha(Theme.mix(0xFF070C20.toInt(), pack.bg0, 0.6f), 0.34f * d.coerceAtMost(1.4f))
+        }
         baseAlpha = base.alpha
         rect.set(0f, 0f, w, h)
         path.reset()
-        path.addRoundRect(rect, cornerDp.dp, cornerDp.dp, Path.Direction.CW)
+        val cr = Theme.corner(cornerDp).dp
+        path.addRoundRect(rect, cr, cr, Path.Direction.CW)
     }
 
     override fun dispatchDraw(c: Canvas) {
-        val r = cornerDp.dp
+        val r = Theme.corner(cornerDp).dp
         val w = width.toFloat()
         val h = height.toFloat()
+        val sf = Theme.surface
+        val glass = sf == Surface.LIQUID || sf == Surface.FROSTED
         var blurred = false
         val bd = backdrop
-        if (bd != null) blurred = bd.draw(c, width, height, path, 22f.dp, Theme.liquid, r, 14f.dp)
+        if (bd != null && glass) blurred = bd.draw(c, width, height, path, 22f.dp, sf == Surface.LIQUID, r, 14f.dp)
         base.alpha = if (blurred) (baseAlpha * 0.4f).toInt() else baseAlpha
         c.drawRoundRect(0f, 0f, w, h, r, r, base)
         c.drawRoundRect(0f, 0f, w, h, r, r, fill)
@@ -119,12 +155,15 @@ open class GlassPanel(ctx: Context) : FrameLayout(ctx) {
             tp.color = Theme.withAlpha(tint, 0.10f)
             c.drawRoundRect(0f, 0f, w, h, r, r, tp)
         }
-        if (Theme.liquid) {
+        if (sf == Surface.NEON) {
+            c.drawRoundRect(3f.dp, 3f.dp, w - 3f.dp, h - 3f.dp, (r - 3f.dp).coerceAtLeast(0f), (r - 3f.dp).coerceAtLeast(0f), neon)
+        }
+        if (sf == Surface.LIQUID) {
             c.drawRoundRect(0f, 0f, w, h, r, r, glow)
             c.save()
             c.clipPath(path)
             c.drawRoundRect(0f, 0f, w, h, r, r, sheen)
-            c.drawRoundRect(2.5f.dp, 2.5f.dp, w - 2.5f.dp, h - 2.5f.dp, r - 2f.dp, r - 2f.dp, inner)
+            c.drawRoundRect(2.5f.dp, 2.5f.dp, w - 2.5f.dp, h - 2.5f.dp, (r - 2f.dp).coerceAtLeast(0f), (r - 2f.dp).coerceAtLeast(0f), inner)
             c.restore()
         }
         if (pressT > 0f) {

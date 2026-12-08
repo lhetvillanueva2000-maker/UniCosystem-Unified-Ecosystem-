@@ -27,4 +27,7 @@ object Diag {
 
     @Synchronized
     fun dump(): String = lines.joinToString("\n")
+
+    @Synchronized
+    fun clear() = lines.clear()
 }

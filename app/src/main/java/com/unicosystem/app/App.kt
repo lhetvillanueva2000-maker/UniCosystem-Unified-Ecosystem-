@@ -13,12 +13,25 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Prefs.init(this)
+        com.unicosystem.app.core.Power.init(this)
         Pairing.init(this)
         Notif.init(this)
         Priv.init(this)
+        com.unicosystem.app.feature.lock.AppLock.init(this)
+        com.unicosystem.app.feature.account.Account.init(this)
+        com.unicosystem.app.feature.account.DevMode.init(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
-            override fun onActivityStarted(a: Activity) { started++ }
-            override fun onActivityStopped(a: Activity) { started = (started - 1).coerceAtLeast(0) }
+            override fun onActivityStarted(a: Activity) {
+                if (started == 0) com.unicosystem.app.feature.lock.AppLock.onForeground()
+                started++
+            }
+            override fun onActivityStopped(a: Activity) {
+                started = (started - 1).coerceAtLeast(0)
+                if (started == 0) {
+                    com.unicosystem.app.feature.lock.AppLock.onBackground()
+                    com.unicosystem.app.feature.account.Account.autoBackup(a)
+                }
+            }
             override fun onActivityCreated(a: Activity, b: Bundle?) {}
             override fun onActivityResumed(a: Activity) {}
             override fun onActivityPaused(a: Activity) {}
@@ -36,5 +49,5 @@ class App : Application() {
 }
 
 object BuildInfo {
-    const val VERSION = "2.2.0"
+    const val VERSION = "2.3.0"
 }

@@ -167,39 +167,49 @@ object Transitions {
             inn.alpha = 1f; inn.translationX = 0f; inn.scaleX = 1f; inn.scaleY = 1f
             done(); return
         }
-        val liquid = Theme.liquid
-        val dist = (if (liquid) 90f else 28f).dp * dir
+        val motion = Theme.pack.page
+        val liquid = motion == PageMotion.SPRING
+        val slides = motion == PageMotion.SPRING || motion == PageMotion.SLIDE
+        val dist = if (slides) (if (liquid) 90f else 28f).dp * dir else 0f
+        val rise = if (motion == PageMotion.RISE) 26f.dp else 0f
+        val inScale = when (motion) { PageMotion.SPRING -> 0.93f; PageMotion.ZOOM -> 0.90f; PageMotion.FADE -> 1f; else -> 0.985f }
         inn.alpha = 0f
         inn.translationX = dist
-        inn.scaleX = if (liquid) 0.93f else 0.985f
-        inn.scaleY = if (liquid) 0.97f else 0.985f
-        val inDur = if (liquid) 520L else 340L
+        inn.translationY = rise
+        inn.scaleX = inScale
+        inn.scaleY = if (liquid) 0.97f else inScale
+        val inDur = when (motion) { PageMotion.SPRING -> 520L; PageMotion.ZOOM -> 380L; PageMotion.FADE -> 260L; else -> 340L }
+        val ease = if (liquid) OvershootInterpolator(0.9f) else DecelerateInterpolator(2f)
 
         val set = AnimatorSet()
         val list = ArrayList<Animator>()
-        list.add(ObjectAnimator.ofFloat(inn, View.ALPHA, 0f, 1f).apply { duration = 240; startDelay = 40 })
-        list.add(ObjectAnimator.ofFloat(inn, View.TRANSLATION_X, dist, 0f).apply {
-            duration = inDur; interpolator = if (liquid) OvershootInterpolator(0.9f) else DecelerateInterpolator(2f)
-        })
-        list.add(ObjectAnimator.ofFloat(inn, View.SCALE_X, inn.scaleX, 1f).apply { duration = inDur; interpolator = if (liquid) OvershootInterpolator(1.4f) else DecelerateInterpolator(2f) })
-        list.add(ObjectAnimator.ofFloat(inn, View.SCALE_Y, inn.scaleY, 1f).apply { duration = inDur; interpolator = if (liquid) OvershootInterpolator(1.1f) else DecelerateInterpolator(2f) })
-        list.add(ValueAnimator.ofFloat(26f, 0f).apply {
+        list.add(ObjectAnimator.ofFloat(inn, View.ALPHA, 0f, 1f).apply { duration = if (motion == PageMotion.FADE) 260 else 240; startDelay = 40 })
+        if (dist != 0f) list.add(ObjectAnimator.ofFloat(inn, View.TRANSLATION_X, dist, 0f).apply { duration = inDur; interpolator = ease })
+        if (rise != 0f) list.add(ObjectAnimator.ofFloat(inn, View.TRANSLATION_Y, rise, 0f).apply { duration = inDur; interpolator = DecelerateInterpolator(2.4f) })
+        if (inScale != 1f) {
+            list.add(ObjectAnimator.ofFloat(inn, View.SCALE_X, inn.scaleX, 1f).apply { duration = inDur; interpolator = if (liquid) OvershootInterpolator(1.4f) else DecelerateInterpolator(2f) })
+            list.add(ObjectAnimator.ofFloat(inn, View.SCALE_Y, inn.scaleY, 1f).apply { duration = inDur; interpolator = if (liquid) OvershootInterpolator(1.1f) else DecelerateInterpolator(2f) })
+        }
+        if (motion != PageMotion.FADE) list.add(ValueAnimator.ofFloat(26f, 0f).apply {
             duration = 360; interpolator = DecelerateInterpolator()
             addUpdateListener { blur(inn, (it.animatedValue as Float).dp) }
         })
         if (out != null) {
+            val outScale = when (motion) { PageMotion.SPRING -> 0.94f; PageMotion.ZOOM -> 1.05f; PageMotion.FADE -> 1f; else -> 0.985f }
             list.add(ObjectAnimator.ofFloat(out, View.ALPHA, 1f, 0f).apply { duration = 170 })
-            list.add(ObjectAnimator.ofFloat(out, View.TRANSLATION_X, 0f, -dist * 0.5f).apply { duration = 220 })
-            list.add(ObjectAnimator.ofFloat(out, View.SCALE_X, 1f, if (liquid) 0.94f else 0.985f).apply { duration = 220 })
-            list.add(ObjectAnimator.ofFloat(out, View.SCALE_Y, 1f, if (liquid) 0.94f else 0.985f).apply { duration = 220 })
-            list.add(ValueAnimator.ofFloat(0f, 20f).apply { duration = 200; addUpdateListener { blur(out, (it.animatedValue as Float).dp) } })
+            if (dist != 0f) list.add(ObjectAnimator.ofFloat(out, View.TRANSLATION_X, 0f, -dist * 0.5f).apply { duration = 220 })
+            if (outScale != 1f) {
+                list.add(ObjectAnimator.ofFloat(out, View.SCALE_X, 1f, outScale).apply { duration = 220 })
+                list.add(ObjectAnimator.ofFloat(out, View.SCALE_Y, 1f, outScale).apply { duration = 220 })
+            }
+            if (motion != PageMotion.FADE) list.add(ValueAnimator.ofFloat(0f, 20f).apply { duration = 200; addUpdateListener { blur(out, (it.animatedValue as Float).dp) } })
         }
         set.playTogether(list)
         set.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(a: Animator) {
-                if (out != null && out.tag === token) { blur(out, 0f); host.removeView(out); out.alpha = 1f; out.translationX = 0f; out.scaleX = 1f; out.scaleY = 1f }
+                if (out != null && out.tag === token) { blur(out, 0f); host.removeView(out); out.alpha = 1f; out.translationX = 0f; out.translationY = 0f; out.scaleX = 1f; out.scaleY = 1f }
                 blur(inn, 0f)
-                inn.alpha = 1f; inn.translationX = 0f; inn.scaleX = 1f; inn.scaleY = 1f
+                inn.alpha = 1f; inn.translationX = 0f; inn.translationY = 0f; inn.scaleX = 1f; inn.scaleY = 1f
                 done()
             }
         })

@@ -32,6 +32,14 @@ object UdfController {
     private fun dismissKeyguard(ctx: Context) {
         val km = ctx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         val act = ctx as? Activity
+        if (act == null) {
+            // from the lock-screen overlay: a tiny invisible activity asks Android to unlock
+            try {
+                ctx.startActivity(android.content.Intent(ctx, UdfUnlockActivity::class.java)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION))
+                return
+            } catch (t: Throwable) { Diag.err("udf", "unlock activity", t) }
+        }
         if (act != null) {
             try {
                 km.requestDismissKeyguard(act, object : KeyguardManager.KeyguardDismissCallback() {
@@ -50,6 +58,7 @@ object UdfController {
     }
 
     fun closeOverlays() {
+        UdfOverlay.hide()
         UdfActivity.finishNow()
         AodActivity.finishNow()
     }

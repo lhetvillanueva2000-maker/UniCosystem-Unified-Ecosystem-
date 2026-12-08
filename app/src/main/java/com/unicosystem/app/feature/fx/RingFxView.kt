@@ -42,12 +42,24 @@ class RingFxView(ctx: Context) : View(ctx) {
     var onFinished: (() -> Unit)? = null
     var title = ""
     var subtitle = ""
+    /** Pure white (default since 2.3): a white ring, white sparkles, fewer of them. */
+    val white = com.unicosystem.app.core.Prefs.transferWhite
+    /**
+     * Called once, a moment after the check appears, with where the ring is (x, y, radius). The
+     * received-file preview takes over from there; the ring then fades out and leaves the blur.
+     */
+    var handOff: ((Float, Float, Float) -> Unit)? = null
+    /** Keep the background blurred when the ring is done (the preview fades it out itself). */
+    var keepBackdrop = false
 
     private class P(var x: Float, var y: Float, var vx: Float, var vy: Float, var life: Float, val max: Float, val size: Float, val color: Int, val star: Boolean, var spin: Float)
 
     private val parts = ArrayList<P>(160)
     private val rnd = Random(SystemClock.uptimeMillis())
-    private val colors = intArrayOf(Theme.accent, 0xFF67E8F9.toInt(), 0xFFB79CFF.toInt(), 0xFF4ADE9A.toInt(), Color.WHITE)
+    private val colors = if (white) intArrayOf(Color.WHITE, Color.WHITE, 0xFFF4F6FF.toInt(), 0xFFE9EEFF.toInt())
+        else intArrayOf(Theme.accent, 0xFF67E8F9.toInt(), 0xFFB79CFF.toInt(), 0xFF4ADE9A.toInt(), Color.WHITE)
+    /** White: fewer, finer sparkles (calmer, and lighter on the battery). */
+    private val density = (if (white) 0.5f else 1f) * (if (com.unicosystem.app.core.Power.saver) 0.5f else 1f)
 
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
@@ -92,7 +104,8 @@ class RingFxView(ctx: Context) : View(ctx) {
     }
 
     private val topR get() = 22f.dp
-    private val bigR get() = min(width, height) * 0.22f
+    /** Phones: a fifth of the short side. Tablets: capped, so it stays elegant on a big screen. */
+    private val bigR get() = min(min(width, height) * 0.22f, 150f.dp)
     private fun topY(): Float {
         val ins = rootWindowInsets
         val cut = ins?.displayCutout?.boundingRects?.filter { it.top <= 0 + 4 && it.centerX() in (width / 4)..(width * 3 / 4) }?.maxOfOrNull { it.bottom } ?: 0
@@ -130,7 +143,7 @@ class RingFxView(ctx: Context) : View(ctx) {
         if (width == 0) { post { startProgress() }; return }
         when (phase) {
             Phase.HIDDEN -> {
-                cx = width / 2f; cy = height * 0.42f; r = bigR * 0.6f; stroke = 8f.dp; opacity = 1f; visible = 0f
+                cx = width / 2f; cy = height * 0.42f; r = bigR * 0.6f; stroke = if (white) 4f.dp else 8f.dp; opacity = 1f; visible = 0f
                 burst(cx, cy, 36, bigR * 0.6f, 0.8f)
                 go(Phase.PROGRESS)
             }
@@ -157,13 +170,15 @@ class RingFxView(ctx: Context) : View(ctx) {
 
     // ---- particles ---------------------------------------------------------------------------
 
-    private fun burst(x: Float, y: Float, n: Int, radius: Float, power: Float) {
+    private fun burst(x: Float, y: Float, count: Int, radius: Float, power: Float) {
+        val n = (count * density).toInt()
         for (i in 0 until n) {
             val a = rnd.nextFloat() * 6.2832f
             val sp = (120f + rnd.nextFloat() * 380f).dp * power / 2.6f
             val sx = x + cos(a) * radius; val sy = y + sin(a) * radius
-            parts.add(P(sx, sy, cos(a) * sp, sin(a) * sp, 0f, 0.6f + rnd.nextFloat() * 0.9f, (1.5f + rnd.nextFloat() * 3.5f).dp,
-                colors[rnd.nextInt(colors.size)], rnd.nextFloat() < 0.45f, rnd.nextFloat() * 6f))
+            val size = if (white) (1.0f + rnd.nextFloat() * 2.2f).dp else (1.5f + rnd.nextFloat() * 3.5f).dp
+            parts.add(P(sx, sy, cos(a) * sp, sin(a) * sp, 0f, 0.6f + rnd.nextFloat() * 0.9f, size,
+                colors[rnd.nextInt(colors.size)], rnd.nextFloat() < (if (white) 0.3f else 0.45f), rnd.nextFloat() * 6f))
         }
         if (parts.size > 220) parts.subList(0, parts.size - 220).clear()
     }
@@ -206,21 +221,21 @@ class RingFxView(ctx: Context) : View(ctx) {
                 cx = fromX + (width / 2f - fromX) * k
                 cy = fromY + (height * 0.42f - fromY) * k
                 r = fromR + (bigR - fromR) * k
-                stroke = 3f.dp + 5f.dp * k
+                stroke = 3f.dp + (if (white) 1f.dp else 5f.dp) * k
                 bg = max(bg, k)
-                if (rnd.nextFloat() < 0.8f) sparkle(cx + (rnd.nextFloat() - 0.5f) * r, cy + (rnd.nextFloat() - 0.5f) * r)
+                if (rnd.nextFloat() < 0.8f * density) sparkle(cx + (rnd.nextFloat() - 0.5f) * r, cy + (rnd.nextFloat() - 0.5f) * r)
                 if (tt > 650f) go(Phase.PROGRESS)
             }
             Phase.PROGRESS -> {
                 visible = approach(visible, 1f, 6f, dt)
                 bg = approach(bg, 1f, 4f, dt)
                 r = approach(r, bigR, 6f, dt)
-                stroke = approach(stroke, 8f.dp, 6f, dt)
+                stroke = approach(stroke, if (white) 4f.dp else 8f.dp, 6f, dt)
                 cx = approach(cx, width / 2f, 6f, dt); cy = approach(cy, height * 0.42f, 6f, dt)
                 opacity = approach(opacity, 1f, 6f, dt)
                 spinSpeed = approach(spinSpeed, 90f, 3f, dt)
                 orbitAt += dt
-                if (orbitAt > 0.06f) {
+                if (orbitAt > 0.06f / density) {
                     orbitAt = 0f
                     val a = Math.toRadians((-90f + 360f * shown).toDouble()).toFloat()
                     sparkle(cx + cos(a) * r, cy + sin(a) * r)
@@ -228,8 +243,9 @@ class RingFxView(ctx: Context) : View(ctx) {
             }
             Phase.DONE -> {
                 check = approach(check, 1f, 7f, dt)
-                if (tt > 900f) { visible = approach(visible, 0f, 7f, dt); bg = approach(bg, 0f, 7f, dt); r += 30f.dp * dt }
-                if (tt > 1500f) { phase = Phase.HIDDEN; parts.clear(); onBlur?.invoke(0f); onFinished?.invoke() }
+                if (tt > 850f) handOff?.let { h -> handOff = null; h(cx, cy, r) }
+                if (tt > 900f) { visible = approach(visible, 0f, 7f, dt); if (!keepBackdrop) bg = approach(bg, 0f, 7f, dt); r += 30f.dp * dt }
+                if (tt > 1500f) { phase = Phase.HIDDEN; parts.clear(); if (!keepBackdrop) onBlur?.invoke(0f); onFinished?.invoke() }
             }
         }
         shown = approach(shown, target, 7f, dt)
@@ -260,7 +276,9 @@ class RingFxView(ctx: Context) : View(ctx) {
 
         val a = (opacity * visible).coerceIn(0f, 1f)
         if (phase != Phase.HIDDEN) {
-            val sweep = SweepGradient(cx, cy, intArrayOf(Theme.accent, 0xFF67E8F9.toInt(), 0xFFB79CFF.toInt(), Theme.accent), null)
+            // white: a soft sheen travels round an otherwise pure-white ring
+            val sweep = if (white) SweepGradient(cx, cy, intArrayOf(Color.WHITE, 0xFFE6EBF5.toInt(), Color.WHITE, 0xFFF7F9FF.toInt(), Color.WHITE), null)
+                else SweepGradient(cx, cy, intArrayOf(Theme.accent, 0xFF67E8F9.toInt(), 0xFFB79CFF.toInt(), Theme.accent), null)
             m.setRotate(spin, cx, cy); sweep.setLocalMatrix(m)
             oval.set(cx - r, cy - r, cx + r, cy + r)
             when (phase) {
@@ -282,7 +300,7 @@ class RingFxView(ctx: Context) : View(ctx) {
                     c.drawArc(oval, 0f, 360f, false, track)
                     val sw = if (phase == Phase.TRAVEL) 360f else max(2f, 360f * shown)
                     ring.shader = sweep; ring.strokeWidth = stroke; ring.alpha = (255 * a).toInt()
-                    glow.shader = sweep; glow.strokeWidth = stroke * 2.6f; glow.alpha = (110 * a).toInt()
+                    glow.shader = sweep; glow.strokeWidth = stroke * (if (white) 4f else 2.6f); glow.alpha = ((if (white) 70 else 110) * a).toInt()
                     glow.maskFilter = blurBig
                     if (phase == Phase.TRAVEL) {
                         val open = ease(t() / 650f)
@@ -326,7 +344,7 @@ class RingFxView(ctx: Context) : View(ctx) {
         val p1x = cx - s * 0.9f; val p1y = cy
         val p2x = cx - s * 0.25f; val p2y = cy + s * 0.62f
         val p3x = cx + s * 0.95f; val p3y = cy - s * 0.6f
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 7f.dp; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = if (ok) Color.WHITE else 0xFFFF6B7A.toInt(); alpha = (255 * v).toInt() }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = if (white) 5f.dp else 7f.dp; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = if (ok) Color.WHITE else 0xFFFF6B7A.toInt(); alpha = (255 * v).toInt() }
         if (!ok) {
             c.drawLine(cx - s * 0.6f, cy - s * 0.6f, cx - s * 0.6f + s * 1.2f * k, cy - s * 0.6f + s * 1.2f * k, paint)
             if (k > 0.5f) c.drawLine(cx + s * 0.6f, cy - s * 0.6f, cx + s * 0.6f - s * 1.2f * (k - 0.5f) * 2, cy - s * 0.6f + s * 1.2f * (k - 0.5f) * 2, paint)

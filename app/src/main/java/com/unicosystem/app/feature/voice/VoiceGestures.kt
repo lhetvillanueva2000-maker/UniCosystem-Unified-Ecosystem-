@@ -271,7 +271,8 @@ object VoiceGestures {
 
     /** Listen for one phrase (from an air gesture, the notification or a button) and play it. */
     fun listenOnce(ctx: Context) {
-        if (all(ctx).none { it.enabled }) { toast(ctx, "No voice gestures yet: make one in Tools → Voice gestures"); return }
+        com.unicosystem.app.feature.shortcuts.WidgetItems.bump("a:voice")
+        if (all(ctx).none { it.enabled } && !RemoteVoice.any(ctx)) { toast(ctx, "No voice commands yet: make one in Tools → Voice gestures or Settings → Voice commands"); return }
         if (!VoiceWake.ready(ctx)) { toast(ctx, "Set up your wake phrase first: Tools → Voice gestures"); return }
         VoiceService.once(ctx)
     }

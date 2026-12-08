@@ -123,7 +123,8 @@ class VoiceService : Service() {
         setNotif(true)
         val cmds = VoiceGestures.all(this).filter { it.enabled && it.path.isNotEmpty() }
         // commands that only have a typed phrase need the speech recogniser
-        val useRecognizer = VoiceGestures.recognizerAvailable(this) && cmds.any { it.samples.size < 2 && it.phrase.isNotBlank() }
+        val useRecognizer = VoiceGestures.recognizerAvailable(this) &&
+            (cmds.any { it.samples.size < 2 && it.phrase.isNotBlank() } || RemoteVoice.any(this))
         if (useRecognizer) {
             mic?.stop(); mic = null
             onceActive = true
@@ -143,6 +144,17 @@ class VoiceService : Service() {
         }, 350)
     }
 
+    /** A voice command for another device: runs like a shortcut, result on the island. */
+    private fun fireRemote(cmd: RemoteVoiceCommand) {
+        com.unicosystem.app.feature.island.IslandController.eco("“${cmd.phrase}”", cmd.describe())
+        RemoteVoice.run(this, cmd) { msg ->
+            Ui.post {
+                if (com.unicosystem.app.feature.island.IslandController.isStarted) com.unicosystem.app.feature.island.IslandController.eco(cmd.phrase, msg)
+                else VoiceGestures.toast(this, msg)
+            }
+        }
+    }
+
     /** Listen once (button, air gesture, notification). The wake phrase is still required. */
     private fun once() {
         if (onceActive) return
@@ -156,7 +168,7 @@ class VoiceService : Service() {
         mic?.stop(); mic = null
         awakeUntil = 0L
         val wakeText = VoiceWake.phrase(this)
-        val haveText = VoiceGestures.all(this).any { it.enabled && it.phrase.isNotBlank() }
+        val haveText = VoiceGestures.all(this).any { it.enabled && it.phrase.isNotBlank() } || RemoteVoice.any(this)
         if (wakeText.isNotBlank() && haveText && VoiceGestures.recognizerAvailable(this)) {
             Ui.main.postDelayed({ recognizeCommand(alreadyWoke = false) }, 150)
         } else samplesOnce()
@@ -183,7 +195,12 @@ class VoiceService : Service() {
                 candidates = said
             }
             val m = VoiceGestures.matchText(this, candidates)
-            if (m != null) fire(m) else VoiceGestures.toast(this, "No voice gesture matches “${candidates.first()}”")
+            val r = RemoteVoice.match(this, candidates)
+            when {
+                r != null && (m == null || r.score > m.score) -> fireRemote(r.cmd)
+                m != null -> fire(m)
+                else -> VoiceGestures.toast(this, "No voice command matches “${candidates.first()}”")
+            }
             endOnce()
         }
     }

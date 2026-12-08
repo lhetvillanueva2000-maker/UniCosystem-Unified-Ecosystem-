@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.View
-import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.TextView
 import com.unicosystem.app.core.Perms
@@ -14,8 +13,8 @@ import com.unicosystem.app.core.Ui
 import com.unicosystem.app.core.dp
 import com.unicosystem.app.core.dpi
 import com.unicosystem.app.core.net.Hub
-import com.unicosystem.app.feature.gestures.AirBridge
-import com.unicosystem.app.feature.gestures.AirWeb
+import com.unicosystem.app.feature.gestures.HandCam
+import com.unicosystem.app.feature.gestures.ShareGestures
 import com.unicosystem.app.ui.OverlayActivity
 import com.unicosystem.app.ui.kit.GlassButton
 import com.unicosystem.app.ui.kit.add
@@ -44,12 +43,12 @@ class CatchActivity : OverlayActivity() {
     private var dropId = ""
     private var peerId = ""
     private var from = ""
-    private var web: WebView? = null
+    private var cam: HandCam? = null
     private var pulled = false
     private var status: TextView? = null
     private val expire = Runnable { finish() }
     private val noAnswer = Runnable {
-        if (!isFinishing) { status?.text = "$from didn't answer. Try again."; pulled = false; web?.evaluateJavascript("window.uniReset && uniReset()", null) }
+        if (!isFinishing) { status?.text = "$from didn't answer. Try again."; pulled = false; cam?.reset() }
     }
 
     override fun onCreate(b: Bundle?) {
@@ -76,8 +75,8 @@ class CatchActivity : OverlayActivity() {
     }
 
     private fun build(summary: String) {
-        web?.let { it.evaluateJavascript("uniStop()", null); (it.parent as? FrameLayout)?.removeView(it); it.destroy() }
-        web = null
+        cam?.let { (it.view.parent as? FrameLayout)?.removeView(it.view); it.release() }
+        cam = null
         body.removeAllViews()
         body.add(heading("Catch from $from"), bottom = 4)
         if (summary.isNotEmpty()) body.add(caption(summary), bottom = 12)
@@ -97,19 +96,15 @@ class CatchActivity : OverlayActivity() {
         frame.outlineProvider = object : android.view.ViewOutlineProvider() {
             override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, 22f.dp) }
         }
-        val wv = WebView(this)
-        AirWeb.setup(this, wv, AirBridge(shareGestureCb = { s ->
-            Ui.post {
-                when (s) {
-                    "FIST" -> if (!pulled) status?.text = "Now open your hand"
-                    "CATCH" -> doCatch()
-                }
+        val c = HandCam(this, ShareGestures.Mode.CATCH) { s ->
+            when (s) {
+                "FIST" -> if (!pulled) status?.text = "Now open your hand"
+                "CATCH" -> doCatch()
             }
-        }))
-        web = wv
-        frame.addView(wv, FrameLayout.LayoutParams(-1, -1))
-        val perf = when (Prefs.int("air_latency", 0)) { 1 -> "high"; 2 -> "low"; else -> "balanced" }
-        wv.loadUrl(AirWeb.url("share.html", "perf=$perf&mode=catch"))
+        }
+        c.arm()
+        cam = c
+        frame.addView(c.view, FrameLayout.LayoutParams(-1, -1))
         body.add(frame, h = 200.dpi, bottom = 12)
     }
 
@@ -126,7 +121,7 @@ class CatchActivity : OverlayActivity() {
     }
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
-        if (code == 54 && res.isNotEmpty() && res[0] == PackageManager.PERMISSION_GRANTED && web == null && !isFinishing) {
+        if (code == 54 && res.isNotEmpty() && res[0] == PackageManager.PERMISSION_GRANTED && cam == null && !isFinishing) {
             val idx = 2.coerceAtMost(body.childCount)
             addCamera()
             // keep the camera above the status line and buttons
@@ -140,8 +135,8 @@ class CatchActivity : OverlayActivity() {
         if (current === this) current = null
         root.removeCallbacks(expire)
         root.removeCallbacks(noAnswer)
-        web?.let { it.evaluateJavascript("uniStop()", null); it.destroy() }
-        web = null
+        cam?.release()
+        cam = null
         super.onDestroy()
     }
 }

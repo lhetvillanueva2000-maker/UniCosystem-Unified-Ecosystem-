@@ -129,6 +129,8 @@ class PeerLink(val wire: Wire, val initiator: Boolean, private val cb: LinkCallb
         var inp: DataInputStream? = null
         try {
             wire.tune()
+            // Until a device proves who it is it gets a short leash: 20 s to say anything.
+            wire.readTimeout(20_000)
             inp = DataInputStream(BufferedInputStream(wire.input, 128 * 1024))
             val out = DataOutputStream(BufferedOutputStream(wire.output, 128 * 1024))
 
@@ -174,6 +176,8 @@ class PeerLink(val wire: Wire, val initiator: Boolean, private val cb: LinkCallb
             while (!closed.get()) {
                 val len = inp.readInt()
                 if (len < 17 || len > MAX_FRAME) throw IllegalStateException("bad frame length $len")
+                // before pairing / proof only small control messages are possible: never buffer a big frame for a stranger
+                if (!established && len > PRE_AUTH_FRAME) throw IllegalStateException("frame too big before auth ($len)")
                 val buf = ByteArray(len)
                 inp.readFully(buf)
                 rxBytes.addAndGet(len.toLong() + 4)
@@ -194,7 +198,8 @@ class PeerLink(val wire: Wire, val initiator: Boolean, private val cb: LinkCallb
     private fun writerLoop(out: DataOutputStream) {
         try {
             while (!closed.get()) {
-                if (!ready.tryAcquire(4, TimeUnit.SECONDS)) {
+                // keep-alive every 4 s, or 8 s with the screen off (the other side waits 20 s)
+                if (!ready.tryAcquire(com.unicosystem.app.core.PowerRules.pingEvery(com.unicosystem.app.core.Power.screenOn), TimeUnit.SECONDS)) {
                     val now = System.currentTimeMillis()
                     // A device that hasn't proven who it is within 45 s is dropped, and a link that
                     // went quiet (Bluetooth has no read timeout) is closed so it can reconnect.
@@ -331,6 +336,8 @@ class PeerLink(val wire: Wire, val initiator: Boolean, private val cb: LinkCallb
     companion object {
         const val MAGIC = 0x554E4931
         const val MAX_FRAME = 12 * 1024 * 1024
+        /** The biggest frame accepted from a device that hasn't proven who it is yet. */
+        const val PRE_AUTH_FRAME = 16 * 1024
         /** 1 MB socket buffers keep a burst of video frames from stalling on Wi-Fi. */
         const val SOCKET_BUFFER = 1024 * 1024
     }

@@ -23,8 +23,15 @@ class ScreenGrantActivity : OverlayActivity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         dismissOnScrim = false
+        guardTaps()
         val req = ScreenHost.pending
         if (req == null) { finish(); return }
+        if (intent.getBooleanExtra(EXTRA_AUTO, false) && req.auto && AlwaysAccept.on) {
+            // Always accept: no prompt of ours. Android's own question still shows unless Shizuku let us skip it.
+            root.alpha = 0f
+            askSystem()
+            return
+        }
         body.add(heading("Share your screen?"), bottom = 8)
         body.add(body("${req.link.peerName} wants to see your screen" + if (req.control) " and control it with touch." else "."), bottom = 6)
         val tier = when {
@@ -39,6 +46,8 @@ class ScreenGrantActivity : OverlayActivity() {
         row.add(GlassButton(this, "Allow", primary = true) { askSystem() }, w = 0, weight = 1f)
         body.add(row)
     }
+
+    companion object { const val EXTRA_AUTO = "auto" }
 
     private fun askSystem() {
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager

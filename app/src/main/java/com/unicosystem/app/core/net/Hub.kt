@@ -8,6 +8,8 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import com.unicosystem.app.core.Diag
+import com.unicosystem.app.core.Power
+import com.unicosystem.app.core.PowerRules
 import com.unicosystem.app.core.Prefs
 import com.unicosystem.app.core.Ui
 import com.unicosystem.app.core.shizuku.Priv
@@ -24,7 +26,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
-data class Discovered(val id: String, val name: String, val ip: String, val port: Int, val lastSeen: Long, val pairOpen: Boolean = false)
+data class Discovered(val id: String, val name: String, val ip: String, val port: Int, val lastSeen: Long, val pairOpen: Boolean = false, val sleepy: Boolean = false)
 
 /**
  * The ecosystem hub: owns the listening socket, discovery beacons, every live link and the
@@ -88,11 +90,14 @@ object Hub : LinkCallbacks {
         running = true
         try {
             val wm = app.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            mcLock = wm.createMulticastLock("uni-beacon").also { it.setReferenceCounted(false); it.acquire() }
+            mcLock = wm.createMulticastLock("uni-beacon").also { it.setReferenceCounted(false) }
         } catch (t: Throwable) { Diag.err("hub", "multicast lock", t) }
+        updateMulticast()
+        Power.listen(powerListener)
         startServer()
         startBeaconRx()
         PairCodes.onChange = {
+            updateMulticast()
             sendBeacon()
             Ui.post { for (l in listeners) l.onPairWindow() }
         }
@@ -109,6 +114,7 @@ object Hub : LinkCallbacks {
         try { server?.close() } catch (_: Throwable) {}
         try { beaconRx?.close() } catch (_: Throwable) {}
         scheduler?.shutdownNow()
+        Power.unlisten(powerListener)
         try { mcLock?.release() } catch (_: Throwable) {}
         try { BtLinks.stop() } catch (_: Throwable) {}
         for (l in links.values) l.close()
@@ -130,6 +136,11 @@ object Hub : LinkCallbacks {
                 server = ss
                 while (running) {
                     val s = ss.accept()
+                    val ip = s.inetAddress?.hostAddress ?: ""
+                    if (!Gate.admit(ip, pending.size)) {
+                        try { s.close() } catch (_: Throwable) {}
+                        continue
+                    }
                     addLink(PeerLink(TcpWire(s), false, this))
                 }
             } catch (t: Throwable) {
@@ -242,9 +253,10 @@ object Hub : LinkCallbacks {
         if (id == Prefs.deviceId) return
         val port = p[3].toIntOrNull() ?: return
         val open = p.getOrNull(4)?.contains('P') == true
+        val sleepy = p.getOrNull(4)?.contains('Z') == true
         val old = discovered[id]
         val isNew = old == null
-        discovered[id] = Discovered(id, p[2], ip, port, System.currentTimeMillis(), open)
+        discovered[id] = Discovered(id, p[2], ip, port, System.currentTimeMillis(), open, sleepy)
         if (!isNew && old!!.pairOpen != open) notifyPeers()
         if (isNew) {
             firstSeen[id] = System.currentTimeMillis()
@@ -253,9 +265,23 @@ object Hub : LinkCallbacks {
         }
     }
 
+    private val powerListener: () -> Unit = { updateMulticast() }
+
+    /**
+     * The multicast lock lets broadcast beacons through, but keeps the Wi-Fi chip from filtering
+     * them while the screen is off, which costs battery. It is held only while the screen is on or a
+     * pairing code is in use; devices that are already linked stay linked without it.
+     */
+    private fun updateMulticast() {
+        val l = mcLock ?: return
+        val want = running && (Power.screenOn || PairCodes.isOpen || PairCodes.join != null)
+        try { if (want && !l.isHeld) l.acquire() else if (!want && l.isHeld) l.release() } catch (_: Throwable) {}
+    }
+
     private fun sendBeacon() {
         if (!running) return
-        val flags = if (PairCodes.isOpen) "P" else "-"
+        // P: a pairing code is open. Z: this device beacons slowly (screen off), so keep it listed longer.
+        val flags = if (PairCodes.isOpen) "P" else if (!Power.screenOn) "Z" else "-"
         val msg = "UNI1|${Prefs.deviceId}|${Prefs.deviceName.replace('|', ' ')}|$PORT|$flags".toByteArray(Charsets.UTF_8)
         val targets = HashSet<InetAddress>()
         try {
@@ -278,8 +304,12 @@ object Hub : LinkCallbacks {
     private fun onTick() {
         tick++
         val now = System.currentTimeMillis()
-        // Beacon faster while a code is on screen so the joining device finds us quickly.
-        if (tick % 2 == 0 || PairCodes.isOpen) sendBeacon()
+        // Beacon faster while a code is on screen so the joining device finds us quickly, and much
+        // slower with the screen off or in Saver (see Power).
+        val pairing = PairCodes.isOpen || PairCodes.join != null
+        val idle = !Power.screenOn && !pairing
+        if (tick % PowerRules.beaconEvery(Power.screenOn, Power.saver, PairCodes.isOpen) == 0) sendBeacon()
+        if (tick % 5 == 0) updateMulticast()
         PairCodes.tick()
         if (PairCodes.join != null) joinStep(now)
         try { BtLinks.tick(now) } catch (t: Throwable) { Diag.err("hub", "bluetooth tick", t) }
@@ -288,11 +318,11 @@ object Hub : LinkCallbacks {
         val it = discovered.entries.iterator()
         while (it.hasNext()) {
             val e = it.next()
-            if (now - e.value.lastSeen > 12_000) { it.remove(); changed = true }
+            if (now - e.value.lastSeen > (if (e.value.sleepy) 50_000 else 12_000)) { it.remove(); changed = true }
         }
         if (changed) notifyPeers()
 
-        if (tick % 3 == 0 && Prefs.bool("autoConnect", true)) {
+        if (tick % (if (idle) 10 else 3) == 0 && Prefs.bool("autoConnect", true)) {
             for (d in discovered.values) {
                 if (!Pairing.isPaired(d.id)) continue
                 val cur = links[d.id]
@@ -304,7 +334,7 @@ object Hub : LinkCallbacks {
                 if (iAmSmaller || waited > 7000) connect(d.ip, d.port, d.id)
             }
         }
-        if (tick % 15 == 0) broadcast(Msg.STATE, localInfo().encode())
+        if (tick % PowerRules.stateEvery(Power.screenOn, Power.saver) == 0) broadcast(Msg.STATE, localInfo().encode())
     }
 
     fun localInfo(): PeerInfo {

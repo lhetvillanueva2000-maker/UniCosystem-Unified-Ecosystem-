@@ -3,38 +3,43 @@ package com.unicosystem.app.feature.gestures
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
-import android.graphics.PixelFormat
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
-import android.view.Gravity
-import android.view.WindowManager
-import android.webkit.WebView
+import android.os.PowerManager
+import android.os.SystemClock
 import com.unicosystem.app.core.Diag
 import com.unicosystem.app.core.Notif
 import com.unicosystem.app.core.Perms
 import com.unicosystem.app.core.Prefs
 
 /**
- * Offscreen air gestures: the gesture engine runs in a 2x2 pixel WebView while you use other apps
- * (or the phone lies on a table). Needs the camera permission and the "display over other apps"
- * permission; Android shows its green camera indicator whenever this is running.
+ * Offscreen air gestures: the HandSight engine runs headless (no window, no preview) while you use
+ * other apps. It watches with one hand, a small frame and a low frame rate, and turns the camera off
+ * while the screen is off or the phone is in battery saver, unless you ask it not to.
+ * Android shows its green camera dot whenever the camera is actually on.
  */
 class GestureService : Service() {
-    private var web: WebView? = null
-    private var wm: WindowManager? = null
-    private val ui = Handler(Looper.getMainLooper())
+    private var tracker: HandTracker? = null
+    private var screenReceiver: BroadcastReceiver? = null
+    private val lastFired = HashMap<String, Long>()
 
     companion object {
         const val ACTION_STOP = "uni.gesture.stop"
+        /** Same gesture again within this time is ignored (a held pose, a long swipe). */
+        private const val COOLDOWN_MS = 900L
+
         @Volatile var running = false
+            private set
+        /** True while the camera is actually on (false while paused for the screen or battery). */
+        @Volatile var watching = false
             private set
 
         fun start(ctx: Context) {
-            if (!Perms.camera(ctx) || !Perms.canOverlay(ctx)) return
+            if (!Perms.camera(ctx)) return
             ctx.startForegroundService(Intent(ctx, GestureService::class.java))
         }
 
@@ -53,7 +58,7 @@ class GestureService : Service() {
         val n = Notif.builder(this, Notif.CH_SERVICE)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setContentTitle("Air gestures are on")
-            .setContentText("The camera is watching for your hand. Tap Stop to turn off.")
+            .setContentText("The camera watches for your hand while the screen is on. Tap Stop to turn off.")
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())
             .build()
@@ -63,48 +68,78 @@ class GestureService : Service() {
             Diag.err("air", "cannot start camera service", t)
             stopSelf(); return START_NOT_STICKY
         }
-        if (web == null) attach()
+        if (tracker == null) attach()
         running = true
         return START_STICKY
     }
 
     private fun attach() {
-        ui.post {
-            try {
-                val w = WebView(applicationContext)
-                AirWeb.setup(applicationContext, w, AirBridge(gestureCb = { type ->
-                    ui.post { GestureActions.handleOffscreen(applicationContext, type) }
-                }))
-                val lp = WindowManager.LayoutParams(
-                    2, 2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-                    PixelFormat.TRANSLUCENT
-                )
-                lp.gravity = Gravity.TOP or Gravity.START
-                wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-                wm!!.addView(w, lp)
-                web = w
-                val perf = when (Prefs.int("air_latency", 0)) { 1 -> "high"; 2 -> "low"; else -> "balanced" }
-                w.loadUrl(AirWeb.url("lab.html", "headless=1&autostart=1&perf=$perf"))
-                Diag.log("air", "offscreen engine started")
-            } catch (t: Throwable) {
-                Diag.err("air", "offscreen attach", t)
-                stopSelf()
+        GestureActions.migrate()
+        val t = HandTracker(this, HandTracker.Use.OFFSCREEN, withView = false)
+        t.onPose = { hand, _ -> if (!hand.predicted) GestureActions.eventForPose(hand.pose)?.let { onPoseEvent(it) } }
+        t.onMotion = { g, _ ->
+            GestureActions.eventForMotion(g)?.let { ev ->
+                if (ev == "GRAB") { lastGrab = SystemClock.uptimeMillis(); pendingFist?.let { fistHandler.removeCallbacks(it) }; pendingFist = null }
+                fire(ev)
             }
         }
+        tracker = t
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) { updateWatching() }
+        }
+        val f = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        }
+        registerReceiver(r, f)
+        screenReceiver = r
+        updateWatching()
+        Diag.log("air", "offscreen engine started")
+    }
+
+    /** Camera on only when it can be useful: screen on, and not in battery saver unless allowed. */
+    private fun updateWatching() {
+        val t = tracker ?: return
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val screenOk = pm.isInteractive || Prefs.bool("air_screen_off", false)
+        val saverOk = !pm.isPowerSaveMode || Prefs.bool("air_in_saver", false)
+        val want = screenOk && saverOk
+        if (want == watching) return
+        watching = want
+        if (want) t.start() else t.stop()
+        Diag.log("air", if (want) "camera on" else "camera paused (${if (!screenOk) "screen off" else "battery saver"})")
+    }
+
+    // A grab is an open hand closing into a fist, so the engine also reports "fist". When grab does
+    // something, the fist waits a moment and is dropped if it was really a grab (no pause by accident).
+    private val fistHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var pendingFist: Runnable? = null
+    private var lastGrab = 0L
+
+    private fun onPoseEvent(ev: String) {
+        if (ev != "FIST" || GestureActions.actionFor("GRAB") == "NONE") { fire(ev); return }
+        if (SystemClock.uptimeMillis() - lastGrab < 500) return
+        pendingFist?.let { fistHandler.removeCallbacks(it) }
+        val r = Runnable { pendingFist = null; if (SystemClock.uptimeMillis() - lastGrab > 500) fire("FIST") }
+        pendingFist = r
+        fistHandler.postDelayed(r, 350)
+    }
+
+    private fun fire(eventId: String) {
+        val now = SystemClock.uptimeMillis()
+        if (now - (lastFired[eventId] ?: 0L) < COOLDOWN_MS) return
+        lastFired[eventId] = now
+        GestureActions.handleOffscreen(applicationContext, eventId)
     }
 
     override fun onDestroy() {
+        pendingFist?.let { fistHandler.removeCallbacks(it) }
         running = false
-        val w = web
-        web = null
-        if (w != null) {
-            try { w.evaluateJavascript("try{window.uniStopAllMedia&&window.uniStopAllMedia();window.uniStopCamera&&window.uniStopCamera();}catch(e){}", null) } catch (_: Throwable) {}
-            try { wm?.removeView(w) } catch (_: Throwable) {}
-            try { w.loadUrl("about:blank") } catch (_: Throwable) {}
-            w.destroy()
-        }
+        watching = false
+        screenReceiver?.let { runCatching { unregisterReceiver(it) } }
+        screenReceiver = null
+        tracker?.release()
+        tracker = null
         super.onDestroy()
     }
 }

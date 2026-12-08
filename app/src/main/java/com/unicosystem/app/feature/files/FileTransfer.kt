@@ -48,6 +48,7 @@ data class PickedFile(val uri: Uri, val name: String, val size: Long, val mime: 
  * check at the end; incoming files land in Downloads/UniCosystem.
  */
 object FileTransfer {
+
     const val PURPOSE_SAVE = 0
     const val PURPOSE_VIEW = 1
     private const val CHUNK = 64 * 1024
@@ -176,7 +177,7 @@ object FileTransfer {
     private fun onOffer(link: PeerLink, b: ByteArray) {
         val r = PacketReader(b)
         val id = r.long()
-        val name = r.str().replace('/', '_').replace('\\', '_')
+        val name = com.unicosystem.app.core.SafeUri.cleanName(r.str())
         val size = r.long()
         val mime = r.str()
         val purpose = r.byte()

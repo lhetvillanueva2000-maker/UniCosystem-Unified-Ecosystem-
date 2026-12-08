@@ -19,13 +19,14 @@ class MenuPage(ctx: Context) : Page(ctx) {
             r.setOnClickListener { host.push(make()) }
             scaffold.content.add(r, bottom = 10)
         }
-        item(Icon.HAND, "Air gestures", "Hand control, offscreen mode, the Experimental Lab") { GesturesPage(ctx) }
+        item(Icon.HAND, "Air gestures", "Hand control, offscreen mode, the Hand Tracking Lab") { GesturesPage(ctx) }
         item(Icon.DISPLAY, "Display & lock screen", "Always-on display, fingerprint target, lock screen") { DisplayPage(ctx) }
         item(Icon.WAVE, "Voice gestures", "Say a phrase, a drawn movement plays") { VoicePage(ctx) }
         item(Icon.MODULES, "Modules", "Every feature, one switch each") { ModulesPage(ctx) }
         item(Icon.BOLT, "Optimizer", "Clean memory, see what is heavy") { OptimizerPage(ctx) }
-        item(Icon.SLIDERS, "Settings", "Glass style, colours, quality, clipboard") { SettingsPage(ctx) }
+        item(Icon.SLIDERS, "Settings", "Themes, app lock, account, voice commands, widget") { SettingsPage(ctx) }
         item(Icon.SHIELD, "Setup", "Permissions and Shizuku") { SetupPage(ctx) }
-        item(Icon.CHIP, "Diagnostics", "Log and version") { DiagnosticsPage(ctx) }
+        // developer mode only (Settings → General → tap the version 7 times)
+        if (com.unicosystem.app.feature.account.DevMode.on) item(Icon.CHIP, "Diagnostics", "Log and version") { DiagnosticsPage(ctx) }
     }
 }

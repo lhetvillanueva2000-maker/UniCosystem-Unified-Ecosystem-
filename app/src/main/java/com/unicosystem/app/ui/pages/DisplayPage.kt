@@ -28,6 +28,9 @@ import com.unicosystem.app.ui.kit.ChipRow
 import com.unicosystem.app.ui.kit.ColorDots
 import com.unicosystem.app.ui.kit.GlassButton
 import com.unicosystem.app.ui.kit.GlassPanel
+import com.unicosystem.app.ui.kit.GlassRow
+import com.unicosystem.app.ui.kit.IconView
+import com.unicosystem.app.ui.kit.SheetLayer
 import com.unicosystem.app.ui.kit.Icon
 import com.unicosystem.app.ui.kit.Page
 import com.unicosystem.app.ui.kit.Scaffold
@@ -115,12 +118,113 @@ class DisplayPage(ctx: Context) : Page(ctx) {
 
     // ---- AOD ---------------------------------------------------------------------------------
 
+    private class Mode(val trigger: Int, val title: String, val sub: String)
+    private val modes = listOf(
+        Mode(AodConfig.TRIGGER_SCREEN_OFF, "Always on", "Shows when the screen would turn off, and stays. The gear sets for how long"),
+        Mode(AodConfig.TRIGGER_DOUBLE_TAP, "Double tap", "The screen stays black; double tap it to see the clock. Also shows after the phone's own double tap to wake"),
+        Mode(AodConfig.TRIGGER_TAP, "Single tap", "The screen stays black; tap it once to see the clock"),
+        Mode(AodConfig.TRIGGER_MANUAL, "Only with the button", "Use 'Try it now' above"),
+    )
+
+    private fun aodModes(): View {
+        val col = vbox()
+        fun render() {
+            col.removeAllViews()
+            for (m in modes) {
+                val on = AodConfig.trigger == m.trigger
+                val trailing = hbox()
+                if (m.trigger == AodConfig.TRIGGER_SCREEN_OFF || m.trigger == AodConfig.TRIGGER_TAP || m.trigger == AodConfig.TRIGGER_DOUBLE_TAP) {
+                    val gear = com.unicosystem.app.ui.kit.GlassPanel(ctx).apply { cornerDp = 16f; pressable = true; density = 0.9f }
+                    gear.addView(IconView(ctx, Icon.SLIDERS, Theme.TEXT2, 16f), android.widget.FrameLayout.LayoutParams(34.dpi, 34.dpi, Gravity.CENTER))
+                    gear.setOnClickListener { timerSheet(m.trigger) { render() } }
+                    trailing.add(gear, w = 34.dpi, h = 34.dpi, right = 8)
+                }
+                trailing.add(IconView(ctx, if (on) Icon.CHECK else Icon.SQUARE, if (on) Theme.accent else Theme.TEXT3, 18f))
+                val limit = when (m.trigger) {
+                    AodConfig.TRIGGER_SCREEN_OFF -> if (AodConfig.alwaysMinutes == 0) " · No time limit" else " · For ${fmtMin(AodConfig.alwaysMinutes)}"
+                    AodConfig.TRIGGER_TAP, AodConfig.TRIGGER_DOUBLE_TAP -> " · Waits ${fmtMin(AodConfig.tapMinutes)}"
+                    else -> ""
+                }
+                val r = GlassRow(ctx, null, m.title, m.sub + limit, trailing)
+                r.pressable = true
+                r.setOnClickListener { AodConfig.trigger = m.trigger; render() }
+                col.add(r, bottom = 8)
+            }
+            if (AodConfig.tapMode) col.add(caption("Tap modes keep the screen awake at its lowest brightness (black, so it looks off) so they can feel your tap. That uses more battery than a screen that is really off, so they stop after the time set with the gear."), bottom = 4)
+        }
+        render()
+        return col
+    }
+
+    private fun fmtMin(m: Int): String = when {
+        m <= 0 -> "no limit"
+        m % 60 == 0 -> "${m / 60} h"
+        m > 60 -> "${m / 60} h ${m % 60} min"
+        else -> "$m min"
+    }
+
+    /** The gear: a scrolling hours / minutes picker. */
+    private fun timerSheet(trigger: Int, done: () -> Unit) {
+        val always = trigger == AodConfig.TRIGGER_SCREEN_OFF
+        val cur = if (always) AodConfig.alwaysMinutes else AodConfig.tapMinutes
+        val s = SheetLayer.body(ctx)
+        s.add(heading(if (always) "Always on: for how long?" else "Wait for a tap: for how long?"), bottom = 4)
+        s.add(caption(if (always) "After this, the screen turns off as usual. No limit keeps it on until you unlock or press the power button." else "After this, the black screen turns off for real, to save battery."), bottom = 12)
+        fun picker(max: Int, step: Int, value: Int, unit: String): android.widget.NumberPicker = android.widget.NumberPicker(ctx).apply {
+            val vals = (0..max step step).toList()
+            minValue = 0; maxValue = vals.size - 1
+            displayedValues = vals.map { "$it $unit" }.toTypedArray()
+            this.value = vals.indexOfFirst { it >= value }.let { if (it < 0) vals.size - 1 else it }
+            wrapSelectorWheel = false
+            descendantFocusability = android.widget.NumberPicker.FOCUS_BLOCK_DESCENDANTS
+            textColor = Theme.TEXT
+            textSize = 20f.dp
+            selectionDividerHeight = 1.dpi
+        }
+        val hours = picker(23, 1, cur / 60, "h")
+        val mins = picker(55, 5, cur % 60, "min")
+        val row = hbox()
+        row.add(hours, w = 0, weight = 1f)
+        row.add(mins, w = 0, weight = 1f)
+        s.add(row, bottom = 12)
+        val buttons = hbox()
+        if (always) buttons.add(GlassButton(ctx, "No limit") { AodConfig.alwaysMinutes = 0; host.sheets.dismiss(); done() }, w = 0, weight = 1f, right = 8)
+        buttons.add(GlassButton(ctx, "Set", primary = true) {
+            val total = hours.value * 60 + mins.value * 5
+            if (always) AodConfig.alwaysMinutes = total else AodConfig.tapMinutes = total.coerceAtLeast(5)
+            host.sheets.dismiss(); done()
+        }, w = 0, weight = 1f)
+        s.add(buttons)
+        host.sheets.show(s)
+    }
+
     private fun buildAod() {
         val h = holder
+        val sys = com.unicosystem.app.feature.aod.SystemAod.detect(ctx)
+        if (sys != null && !com.unicosystem.app.feature.aod.SystemAod.override) {
+            // the phone has its own AOD: ours is marked unavailable, with the reason
+            val card = com.unicosystem.app.ui.kit.GlassPanel(ctx).apply { cornerDp = 22f }
+            val col = vbox().apply { setPadding(16.dpi, 14.dpi, 16.dpi, 14.dpi) }
+            col.add(label("Unavailable for your device", 15f, Theme.WARN, Theme.medium), bottom = 4)
+            col.add(caption("Reason: ${sys.reason}"), bottom = 10)
+            sys.settings?.let { si -> col.add(GlassButton(ctx, "Open the phone's settings", primary = true) {
+                try { ctx.startActivity(si) } catch (_: Throwable) { try { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_DISPLAY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Throwable) {} }
+            }, w = -1, bottom = 8) }
+            col.add(GlassButton(ctx, "Use UniCosystem's anyway") {
+                com.unicosystem.app.feature.aod.SystemAod.override = true; show(0)
+            }, w = -1)
+            card.addView(col)
+            h.add(card, bottom = 16)
+            if (AodConfig.enabled) Prefs.setModule(Prefs.Module.AOD, false)
+            return
+        }
         h.add(ctx.switchRow(Icon.MOON, "Always-on display", "A black, battery-friendly clock that shows over the lock screen", AodConfig.enabled) {
             Prefs.setModule(Prefs.Module.AOD, it)
             if (it && !Perms.canOverlay(ctx)) host.toast("Works best with 'Display over other apps' — see Setup")
         }, bottom = 16)
+        if (sys != null) h.add(caption("This phone also has ${sys.name}. You chose UniCosystem's instead.").also { t ->
+            t.setOnClickListener { com.unicosystem.app.feature.aod.SystemAod.override = false; show(0) }
+        }, bottom = 12)
 
         val prev = AodView(ctx, preview = true)
         aodPreview = prev
@@ -140,12 +244,8 @@ class DisplayPage(ctx: Context) : Page(ctx) {
         h.add(ctx.switchRow(null, "Show the battery", null, AodConfig.showBattery) { AodConfig.showBattery = it; prev.applyConfig() }, bottom = 18)
 
         h.add(sectionLabel("When it appears"), bottom = 10)
-        val seg2 = Segmented(ctx, listOf("Screen off", "After wake", "Manual"))
-        seg2.select(AodConfig.trigger, false)
-        seg2.onSelect = { AodConfig.trigger = it }
-        h.add(seg2, bottom = 8)
-        h.add(caption("Screen off keeps the display lit at very low brightness after it would turn off (the screen blinks once). After wake shows it on the lock screen for a few seconds when you wake the phone, for example by double tapping. Manual only uses the button above."), bottom = 10)
-        h.add(ctx.sliderRow("Stay for (after wake)", 0f, 60f, AodConfig.durationSec.toFloat(), 5f, { if (it < 1f) "Until tapped" else "${it.toInt()} s" }) { AodConfig.durationSec = it.toInt() }, bottom = 18)
+        h.add(aodModes(), bottom = 8)
+        h.add(ctx.sliderRow("Clock stays for (after a tap)", 0f, 60f, AodConfig.durationSec.toFloat(), 5f, { if (it < 1f) "Until tapped" else "${it.toInt()} s" }) { AodConfig.durationSec = it.toInt() }, bottom = 18)
 
         h.add(sectionLabel("GIF or picture"), bottom = 10)
         val has = AodConfig.hasMedia(ctx)
@@ -201,10 +301,10 @@ class DisplayPage(ctx: Context) : Page(ctx) {
         demo.add(GlassButton(ctx, "Play unlock") { fp.setState(FingerprintView.State.SCAN); com.unicosystem.app.core.Ui.postDelayed(1100) { fp.playOk() } }, w = 0, weight = 1f, right = 10)
         demo.add(GlassButton(ctx, "Play 'not yet'") { fp.playFail("Face scan needed") }, w = 0, weight = 1f)
         h.add(demo, bottom = 10)
-        h.add(GlassButton(ctx, "Show it on the real screen", primary = true) {
-            ActivityLauncher.launch(ctx, UdfActivity::class.java)
-            host.toast("Opened. Press Back to close it.")
-        }, bottom = 18)
+        h.add(GlassButton(ctx, "Test it: face scan on the real screen", primary = true) {
+            (ctx as? android.app.Activity)?.let { com.unicosystem.app.feature.udf.UdfTest.run(it) }
+        }, bottom = 6)
+        h.add(caption("Shows the target where it sits on the lock screen and runs Android's face (or fingerprint) check. The result appears on your island. On the lock screen it is drawn on top of the real lock screen, which stays visible (needs UniCosystem's accessibility service)."), bottom = 18)
 
         h.add(sectionLabel("Look"), bottom = 10)
         h.add(ChipRow(ctx, FP_STYLES, UdfConfig.style) { UdfConfig.style = it; UdfConfig.apply(fp) }, bottom = 14)

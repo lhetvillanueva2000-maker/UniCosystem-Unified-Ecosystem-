@@ -215,6 +215,7 @@ object Shortcuts {
             else Toast.makeText(c, "${s.name}: $m", Toast.LENGTH_SHORT).show()
         }
         if (s.steps.isEmpty()) { report("Add a step first"); return }
+        WidgetItems.bump(s.id)
         val needsPeers = s.steps.any { it.target != HERE && action(it.action)?.noTarget != true }
         if (!EcosystemService.running) try { EcosystemService.start(c) } catch (_: Throwable) {}
         runningId = s.id

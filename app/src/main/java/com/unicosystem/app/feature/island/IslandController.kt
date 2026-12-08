@@ -334,9 +334,11 @@ object IslandController : IslandView.Host {
                 val c = it.next()
                 if (c.expiresAt in 1 until now) { it.remove(); changed = true }
             }
-            updateMediaProgress()
-            if (changed) syncView() else view?.invalidate()
-            handler.postDelayed(this, 1000)
+            // screen off: nobody sees the island, so only expire cards, and wake less often
+            val on = com.unicosystem.app.core.Power.screenOn
+            if (on) updateMediaProgress()
+            if (changed) syncView() else if (on) view?.invalidate()
+            handler.postDelayed(this, if (on) 1000L else 5000L)
         }
     }
 

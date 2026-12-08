@@ -255,9 +255,45 @@ object Handoff {
         val raw = text?.trim()?.takeIf { it.isNotEmpty() && !it.contains(' ') && urlLike.matches(it) } ?: return null
         // the bar has focus while you're typing a new address: don't send half-typed text
         if (focusedEditable(root)?.text?.toString()?.trim() == raw) return null
-        val url = if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) raw else "https://$raw"
+        var url = if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) raw else "https://$raw"
+        // Chrome and most browsers show only the site in the bar ("en.wikipedia.org"). The page itself
+        // tells accessibility services its full address, so use that to open the same page, not the home page.
+        if (!raw.contains('/')) pageAddress(pkg, root, Uri.parse(url).host ?: "")?.let { url = it }
         val host = try { Uri.parse(url).host?.removePrefix("www.") } catch (_: Throwable) { null } ?: raw
         return Act(WEB, host, url.take(200), url = url.take(4000), pkg = pkg, app = appName(pkg))
+    }
+
+    private var pageCacheKey = ""
+    private var pageCacheUrl: String? = null
+    private var pageCacheAt = 0L
+
+    /** The page's full address from the browser's web content (Chromium puts it in the "url" extra). */
+    private fun pageAddress(pkg: String, root: AccessibilityNodeInfo, host: String): String? {
+        // walking the page is the costly part: at most every 9 s while you stay on the same site
+        val key = pkg + "|" + host + "|" + root.windowId
+        val now = System.currentTimeMillis()
+        if (key == pageCacheKey && now - pageCacheAt < 9000) return pageCacheUrl
+        pageCacheAt = now
+        var found: String? = null
+        try {
+            val q = ArrayDeque<AccessibilityNodeInfo>()
+            q.add(root)
+            var seen = 0
+            while (q.isNotEmpty() && seen < 250 && found == null) {
+                val n = q.removeFirst(); seen++
+                if (n.className?.toString() == "android.webkit.WebView") {
+                    val u = n.extras?.getCharSequence("url")?.toString()
+                    if (u != null && (u.startsWith("https://") || u.startsWith("http://"))) {
+                        val h = Uri.parse(u).host?.removePrefix("www.") ?: ""
+                        if (host.isEmpty() || h == host.removePrefix("www.") || h.endsWith("." + host.removePrefix("www.")) || host.removePrefix("www.").endsWith(".$h")) { found = u; break }
+                    }
+                }
+                for (i in 0 until n.childCount) n.getChild(i)?.let { q.add(it) }
+            }
+        } catch (_: Throwable) {}
+        pageCacheKey = key
+        pageCacheUrl = found?.take(4000)
+        return pageCacheUrl
     }
 
     private fun findUrlNode(root: AccessibilityNodeInfo): String? {
@@ -300,13 +336,14 @@ object Handoff {
 
     private fun playing(): Act? {
         val c = sessions().firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: return null
-        val md = c.metadata ?: return null
-        val title = md.getString(MediaMetadata.METADATA_KEY_TITLE) ?: md.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: return null
-        val artist = md.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: md.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST) ?: md.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE) ?: ""
+        val t = com.unicosystem.app.feature.media.NowPlaying.of(c) ?: return null
         val kind = if (c.packageName in videoApps) VIDEO else MEDIA
-        return Act(kind, title.take(200), artist.take(200), pkg = c.packageName, app = appName(c.packageName),
-            mediaId = md.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)?.take(200) ?: "",
-            pos = position(c), playing = true)
+        // The exact link (Spotify track, YouTube video…). YouTube doesn't say which video it is, so
+        // it is looked up once by title in the background and sent with the next update.
+        val url = com.unicosystem.app.feature.media.NowPlaying.linkNow(t, 0) ?: ""
+        if (url.isEmpty()) com.unicosystem.app.feature.media.NowPlaying.prefetch(t) { lastSentSig = "" }
+        return Act(kind, t.title, t.artist, url = url, pkg = c.packageName, app = appName(c.packageName),
+            mediaId = t.mediaId.take(200), pos = position(c), playing = true)
     }
 
     private fun position(c: MediaController): Long {
@@ -395,6 +432,7 @@ object Handoff {
         if (!::app.isInitialized) app = ctx.applicationContext
         val p = fromPeers[peerId] ?: return "That's no longer available"
         val a = p.acts.getOrNull(index) ?: return "That's no longer available"
+        com.unicosystem.app.feature.shortcuts.WidgetItems.bump("a:handoff")
         IslandController.removeCard("handoff")
         val msg = try {
             when (a.kind) {
@@ -414,13 +452,25 @@ object Handoff {
                 VIDEO, MEDIA -> {
                     val elapsed = if (a.playing) System.currentTimeMillis() - a.at else 0
                     val pos = a.pos + elapsed
-                    if (a.pkg == YOUTUBE && a.mediaId.matches(Regex("[A-Za-z0-9_-]{11}"))) {
+                    val exact = exactLink(a, pos)
+                    if (exact != null) {
+                        // the exact video or track, in the same app when it's installed here
+                        val u = Uri.parse(exact)
+                        val i = Intent(Intent.ACTION_VIEW, u).addCategory(Intent.CATEGORY_BROWSABLE)
+                        val viaApp = installed(a.pkg) && start(Intent(i).setPackage(a.pkg))
+                        if (!viaApp && !start(i)) start(Intent(Intent.ACTION_VIEW, u))
+                        // YouTube links carry the time; other apps are moved there once they play
+                        if (!exact.contains("youtube.com") && pos > 5000) Ui.main.postDelayed({ seekWhenReady(a, pos + 4000, 0) }, 4000)
+                    } else if (a.pkg == YOUTUBE && a.mediaId.matches(Regex("[A-Za-z0-9_-]{11}"))) {
                         val u = Uri.parse("https://www.youtube.com/watch?v=${a.mediaId}&t=${pos / 1000}s")
                         val i = Intent(Intent.ACTION_VIEW, u)
                         if (installed(YOUTUBE)) i.setPackage(YOUTUBE)
                         start(i)
-                    } else if (a.pkg == YOUTUBE && installed(YOUTUBE)) {
-                        start(Intent(Intent.ACTION_SEARCH).setPackage(YOUTUBE).putExtra(SearchManager.QUERY, a.title))
+                    } else if (com.unicosystem.app.feature.media.MediaLinks.isYouTube(a.pkg)) {
+                        // not found yet: open YouTube's results for that title (not just the app)
+                        val u = Uri.parse(com.unicosystem.app.feature.media.MediaLinks.youTubeSearchPage(a.title, a.sub))
+                        val i = Intent(Intent.ACTION_VIEW, u)
+                        if (!(installed(YOUTUBE) && start(Intent(i).setPackage(YOUTUBE)))) start(i)
                     } else {
                         val i = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
                             .putExtra(SearchManager.QUERY, "${a.title} ${a.sub}".trim())
@@ -446,6 +496,16 @@ object Handoff {
         fromPeers.remove(peerId)
         for (l in listeners) try { l() } catch (_: Throwable) {}
         return msg
+    }
+
+    /** The link to exactly this track/video, with the time where the site supports it. */
+    private fun exactLink(a: Act, pos: Long): String? {
+        val fromId = com.unicosystem.app.feature.media.MediaLinks.exact(a.pkg, a.mediaId, "", pos)
+        if (fromId != null) return fromId
+        val u = a.url.takeIf { it.startsWith("https://") } ?: return null
+        // a YouTube link found by title: refresh its start time to now
+        val m = Regex("[?&]v=([A-Za-z0-9_-]{11})").find(u)
+        return if (m != null && u.contains("youtube.com")) com.unicosystem.app.feature.media.MediaLinks.youtube(m.groupValues[1], pos, u.contains("music.youtube.com")) else u
     }
 
     private fun seekWhenReady(a: Act, pos: Long, tries: Int) {

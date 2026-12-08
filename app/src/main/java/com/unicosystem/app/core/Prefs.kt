@@ -88,6 +88,14 @@ object Prefs {
     var transferRing: Boolean
         get() = bool("fx_ring", true)
         set(v) = set("fx_ring", v)
+    /** The ring's look: pure white (default) or the colourful one from 2.2. */
+    var transferWhite: Boolean
+        get() = bool("fx_ring_white", true)
+        set(v) = set("fx_ring_white", v)
+    /** After a file arrives, show it as a card that floats to the middle, then shrinks away. */
+    var receivedPreview: Boolean
+        get() = bool("fx_preview", true)
+        set(v) = set("fx_preview", v)
 
     fun moduleOn(key: String, def: Boolean): Boolean = bool("mod_$key", def)
     fun setModule(key: String, on: Boolean) = set("mod_$key", on)

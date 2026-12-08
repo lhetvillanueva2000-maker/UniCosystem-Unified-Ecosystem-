@@ -4,10 +4,11 @@ import android.graphics.Color
 import android.graphics.Typeface
 import com.unicosystem.app.core.Prefs
 
-/** Colours, fonts and the two glass styles every screen shares. */
+/** Colours, fonts and the theme pack every screen shares. */
 object Theme {
-    const val BG0 = 0xFF04060F.toInt()
-    const val BG1 = 0xFF0A1230.toInt()
+    val pack: ThemePack get() = ThemePacks.now()
+    val BG0: Int get() = pack.bg0
+    val BG1: Int get() = pack.bg1
     const val WHITE = 0xFFFFFFFF.toInt()
     const val TEXT = 0xFFF4F6FF.toInt()
     const val TEXT2 = 0xB8E8ECFF.toInt()
@@ -25,7 +26,8 @@ object Theme {
     )
     val accentNames = arrayOf("Orbit blue", "Violet", "Cyan", "Mint", "Rose")
 
-    val accent: Int get() = accents[Prefs.accent.coerceIn(0, accents.size - 1)]
+    /** The chosen accent dot, or the pack's own colour (-1). */
+    val accent: Int get() = Prefs.accent.let { if (it < 0) pack.accent else accents[it.coerceIn(0, accents.size - 1)] }
     fun accentAt(i: Int): Int = accents[i.coerceIn(0, accents.size - 1)]
     val accentCount: Int get() = accents.size
 
@@ -42,7 +44,11 @@ object Theme {
         )
     }
 
-    val liquid: Boolean get() = Prefs.glassStyle == 1
+    /** Overshooting, springy motion (the liquid feel). */
+    val liquid: Boolean get() = pack.bouncy
+    val surface: Surface get() = pack.surface
+    /** Corner radius for this pack: [dp] scaled by how round the pack likes its corners. */
+    fun corner(dp: Float): Float = dp * pack.corner
     val animated: Boolean get() = Prefs.animationsOn
 
     val light: Typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)

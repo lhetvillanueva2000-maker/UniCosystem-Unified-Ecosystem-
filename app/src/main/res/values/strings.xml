@@ -9,8 +9,8 @@
     <string name="widget_shortcut_label">Shortcut</string>
     <string name="widget_shortcut_desc">One tap runs a UniCosystem shortcut on your devices</string>
     <string name="widget_grid_label">Shortcuts</string>
-    <string name="widget_grid_desc">Up to 8 of your shortcuts in one place</string>
-    <string name="widget_grid_empty">Make a shortcut in UniCosystem → Tools → Shortcuts</string>
+    <string name="widget_grid_desc">Up to 8 actions. Smart mode learns what you use most; Manual shows your picks</string>
+    <string name="widget_grid_empty">Tap to choose what this widget shows</string>
     <string name="widget_devices_label">My devices</string>
     <string name="widget_devices_title">My devices</string>
     <string name="widget_devices_desc">Your devices, whether they are linked, and their battery</string>

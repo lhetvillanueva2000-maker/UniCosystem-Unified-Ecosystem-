@@ -22,6 +22,9 @@ import com.unicosystem.app.feature.files.FileTransfer
 import com.unicosystem.app.feature.files.TransferState
 import com.unicosystem.app.feature.island.IslandController
 import com.unicosystem.app.ui.kit.GlassButton
+import kotlin.concurrent.thread
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Shows file transfers: a progress card on the island for every transfer, and for incoming files
@@ -80,7 +83,11 @@ object TransferOverlay {
 class TransferRingActivity : Activity() {
     private lateinit var ring: RingFxView
     private lateinit var actions: LinearLayout
+    private lateinit var preview: ReceivedPreviewView
     private var ended = false
+    @Volatile private var thumb: android.graphics.Bitmap? = null
+    @Volatile private var blurred: android.graphics.Bitmap? = null
+    @Volatile private var thumbDone = false
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -100,6 +107,9 @@ class TransferRingActivity : Activity() {
         val lp = FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         lp.bottomMargin = 64.dpi
         root.addView(actions, lp)
+        preview = ReceivedPreviewView(this)
+        preview.onBlur = { k -> blur(k) }
+        root.addView(preview, FrameLayout.LayoutParams(-1, -1))
         // tap anywhere to hide; the transfer goes on and the island keeps showing it
         root.setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_UP) { if (!ended) TransferOverlay.hidden = true; finish() }; true }
         setContentView(root)
@@ -127,8 +137,10 @@ class TransferRingActivity : Activity() {
                 ended = true
                 val first = s.first
                 ring.finish(!s.failed, if (s.failed) "Couldn't finish" else if (s.files == 1) "Saved to Downloads" else "${s.files} files saved")
-                if (!s.failed && first != null && s.files == 1) {
-                    val open = FileTransfer.openIntent(first)
+                val open = if (!s.failed && first != null && s.files == 1) FileTransfer.openIntent(first) else null
+                if (open != null && first != null && Prefs.receivedPreview) {
+                    startPreview(first, open, s.peer, s.total)
+                } else if (!s.failed && first != null && s.files == 1) {
                     if (open != null) {
                         actions.removeAllViews()
                         actions.addView(GlassButton(this, "Open", primary = true) { try { startActivity(open) } catch (_: Throwable) {}; finish() }, LinearLayout.LayoutParams(140.dpi, -2))
@@ -140,6 +152,36 @@ class TransferRingActivity : Activity() {
                 }
                 TransferOverlay.clearBatch()
             }
+        }
+    }
+
+    /** The finished ring turns into a card holding the file (see [ReceivedPreviewView]). */
+    private fun startPreview(t: TransferState, open: Intent, peer: String, size: Long) {
+        val uri = t.resultUri ?: return
+        val mime = Thumbs.mimeOf(t.name, t.mime)
+        ring.keepBackdrop = true
+        ring.onFinished = null
+        val dm = resources.displayMetrics
+        val maxPx = min(1080, max(dm.widthPixels, dm.heightPixels))
+        thread(name = "uni-thumb", isDaemon = true) {
+            val b = if (mime.startsWith("image/") || mime.startsWith("video/")) Thumbs.load(this, uri, mime, maxPx) else null
+            blurred = b?.let { Thumbs.blurredCopy(it) }
+            thumb = b
+            thumbDone = true
+        }
+        preview.onOpen = { try { startActivity(open) } catch (_: Throwable) {}; finish() }
+        preview.onDone = { if (!isFinishing) finish() }
+        val sub = "From $peer · ${formatBytes(size)}"
+        ring.handOff = { x, y, r ->
+            // give a large picture a moment to load, then go (with a file-type card if it isn't there)
+            var waited = 0
+            fun go() {
+                if (isFinishing) return
+                if (!thumbDone && waited < 700) { waited += 100; Ui.postDelayed(100) { go() }; return }
+                ring.onBlur = null   // the preview owns the blur from here
+                preview.play(thumb, blurred, t.name, sub, x, y, r)
+            }
+            Ui.post { go() }   // not from inside the ring's draw pass
         }
     }
 

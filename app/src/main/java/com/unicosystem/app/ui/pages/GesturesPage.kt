@@ -5,7 +5,6 @@ import android.content.Intent
 import android.view.View
 import com.unicosystem.app.core.Perms
 import com.unicosystem.app.core.Prefs
-import com.unicosystem.app.feature.gestures.AirLabActivity
 import com.unicosystem.app.feature.gestures.GestureActions
 import com.unicosystem.app.feature.gestures.GestureService
 import com.unicosystem.app.service.EcosystemService
@@ -28,31 +27,47 @@ class GesturesPage(ctx: Context) : Page(ctx) {
 
     init {
         val c = scaffold.content
-        c.add(GlassButton(ctx, "Open the Experimental Lab", primary = true) {
-            ctx.startActivity(Intent(ctx, AirLabActivity::class.java))
+        GestureActions.migrate()
+        c.add(GlassButton(ctx, "Open the Hand Tracking Lab", primary = true) {
+            ctx.startActivity(Intent(ctx, com.handsight.engine.playground.HandSightPlaygroundActivity::class.java))
         }, bottom = 6)
-        c.add(caption("The full AirGesture Studio: try every gesture live, see the skeleton, tune the feel. It runs fully offline."), bottom = 18)
+        c.add(caption("Powered by the HandSight engine: see your hand's skeleton, try every shape and movement live and tune the camera. Runs fully on this device, offline; no picture ever leaves it."), bottom = 18)
 
         c.add(sectionLabel("Modes"), bottom = 10)
         c.add(ctx.switchRow(Icon.HAND, "Hand gesture when sharing files", "Open hand, then close it to send", Prefs.moduleOn(Prefs.Module.AIR, false)) {
             Prefs.setModule(Prefs.Module.AIR, it)
             if (it && !Perms.camera(ctx)) host.toast("Camera permission is needed — see Setup")
         }, bottom = 10)
-        c.add(ctx.switchRow(Icon.CAMERA, "Offscreen gestures", "Runs in the background with the camera on. Uses battery.", Prefs.moduleOn(Prefs.Module.OFFSCREEN, false)) {
+        c.add(ctx.switchRow(Icon.CAMERA, "Offscreen gestures", "Watches in the background while the screen is on. Uses some battery.", Prefs.moduleOn(Prefs.Module.OFFSCREEN, false)) {
             Prefs.setModule(Prefs.Module.OFFSCREEN, it)
-            if (it) { if (!Perms.camera(ctx) || !Perms.canOverlay(ctx)) host.toast("Needs Camera and 'Display over other apps' — see Setup") else GestureService.start(ctx) }
+            if (it) { if (!Perms.camera(ctx)) host.toast("Needs the camera permission — see Setup") else GestureService.start(ctx) }
             else GestureService.stop(ctx)
             EcosystemService.syncModules(ctx)
         }, bottom = 10)
-        c.add(ctx.switchRow(Icon.SHIELD, "Open palm to arm", "Show an open palm first, then you have 6 s to gesture. Prevents accidents.", Prefs.bool("air_arm", true)) { Prefs.set("air_arm", it) }, bottom = 18)
+        c.add(ctx.switchRow(Icon.SHIELD, "Open palm to arm", "Show an open palm first, then you have 6 s to gesture. Prevents accidents.", Prefs.bool("air_arm", true)) { Prefs.set("air_arm", it) }, bottom = 10)
+        c.add(ctx.switchRow(Icon.MOON, "Keep watching with the screen off", "Off saves the most battery: the camera stops whenever the screen turns off.", Prefs.bool("air_screen_off", false)) {
+            Prefs.set("air_screen_off", it); restartOffscreen()
+        }, bottom = 10)
+        c.add(ctx.switchRow(Icon.BATTERY, "Keep watching in battery saver", "Off: offscreen gestures pause while battery saver is on.", Prefs.bool("air_in_saver", false)) {
+            Prefs.set("air_in_saver", it); restartOffscreen()
+        }, bottom = 10)
+        c.add(ctx.switchRow(Icon.CHIP, "Run the hand AI on the processor", "For phones whose graphics chip misbehaves. Slower, and uses more battery.", Prefs.bool("air_cpu_only", false)) {
+            Prefs.set("air_cpu_only", it); restartOffscreen()
+        }, bottom = 18)
 
         c.add(sectionLabel("Speed"), bottom = 10)
-        c.add(ChipRow(ctx, listOf("Balanced", "Fastest", "Battery saver"), Prefs.int("air_latency", 0)) { Prefs.set("air_latency", it) }, bottom = 6)
-        c.add(caption("Fastest uses a sharper camera image and tracks more often. Battery saver lowers the camera rate. Restart offscreen gestures after changing."), bottom = 18)
+        c.add(ChipRow(ctx, listOf("Balanced", "Fastest", "Battery saver"), Prefs.int("air_latency", 0)) { Prefs.set("air_latency", it); restartOffscreen() }, bottom = 6)
+        c.add(caption("In the background the camera runs at 24 frames a second on Balanced, 30 on Fastest and 15 on Battery saver, with one hand and a small picture."), bottom = 18)
 
         c.add(sectionLabel("What each gesture does"), bottom = 10)
         c.add(mapHolder)
         buildMap()
+    }
+
+    private fun restartOffscreen() {
+        if (!GestureService.running) return
+        GestureService.stop(ctx)
+        com.unicosystem.app.core.Ui.postDelayed(400) { GestureService.start(ctx) }
     }
 
     private fun buildMap() {

@@ -7,17 +7,35 @@ import java.io.File
 
 /** All AOD settings. */
 object AodConfig {
+    /** "Always on": appears when the screen would turn off and stays (see [alwaysMinutes]). */
     const val TRIGGER_SCREEN_OFF = 0
+    /** 2.2's "After wake": now part of Double tap. */
     const val TRIGGER_AFTER_WAKE = 1
     const val TRIGGER_MANUAL = 2
+    /** Screen stays black; double tap shows the clock for [durationSec]. */
+    const val TRIGGER_DOUBLE_TAP = 3
+    /** Screen stays black; one tap shows the clock for [durationSec]. */
+    const val TRIGGER_TAP = 4
 
     val enabled: Boolean get() = Prefs.moduleOn(Prefs.Module.AOD, false)
     var style: Int
         get() = Prefs.int("aod_style", 0)
         set(v) = Prefs.set("aod_style", v)
     var trigger: Int
-        get() = Prefs.int("aod_trigger", TRIGGER_SCREEN_OFF)
+        get() = Prefs.int("aod_trigger", TRIGGER_SCREEN_OFF).let { if (it == TRIGGER_AFTER_WAKE) TRIGGER_DOUBLE_TAP else it }
         set(v) = Prefs.set("aod_trigger", v)
+    /** Tap modes: the black screen waits for a tap. */
+    val tapMode: Boolean get() = trigger == TRIGGER_DOUBLE_TAP || trigger == TRIGGER_TAP
+    /**
+     * How long it stays before the screen really turns off, in minutes (0 = no limit). Always on and
+     * the tap modes both use it (tap modes default to 30 min so a black screen never stays on all night).
+     */
+    var alwaysMinutes: Int
+        get() = Prefs.int("aod_always_min", 0)
+        set(v) = Prefs.set("aod_always_min", v.coerceIn(0, 24 * 60))
+    var tapMinutes: Int
+        get() = Prefs.int("aod_tap_min", 30)
+        set(v) = Prefs.set("aod_tap_min", v.coerceIn(1, 24 * 60))
     /** Seconds the overlay stays after waking (0 = until tapped). */
     var durationSec: Int
         get() = Prefs.int("aod_duration", 15)

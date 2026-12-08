@@ -133,7 +133,8 @@ object Shared {
             IslandController.eco("Copied from ${link.peerName}", text.take(60))
             return Remote.Result(Remote.OK, "Copied on $me")
         }
-        if (autoOpen) {
+        // a link you caught with your hand opens straight away (you asked for it with the gesture)
+        if (autoOpen || AirDrop.justCaughtFrom(link.peerId)) {
             Ui.post { go(c, item, link.peerId, playOnSender) }
             return Remote.Result(Remote.OK, if (playOnSender) "Opening it from $me" else "Opened on $me")
         }

@@ -193,6 +193,8 @@ class ScreenCaptureService : Service() {
             stopSelf(); return
         }
         baseFps = i.getIntExtra(EXTRA_FPS, 60)
+        // Saver (older phone, low battery): encoding 60 frames a second is the costly part
+        if (com.unicosystem.app.core.Power.saver) baseFps = minOf(baseFps, 30)
         baseShort = i.getIntExtra(EXTRA_SHORT, 1080)
         baseBps = i.getIntExtra(EXTRA_MBPS, 16) * 1_000_000
         compat = Prefs.bool("scr_compat", false)

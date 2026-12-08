@@ -83,6 +83,7 @@ class ConsentActivity : OverlayActivity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         dismissOnScrim = false
+        guardTaps()
         id = intent.getIntExtra("id", 0)
         val a = asks[id]
         if (a == null) { finish(); return }

@@ -12,9 +12,12 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - name: Build debug APK
-        run: chmod +x gradlew && ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      # The release build is not debuggable. It is signed with this machine's debug key, which is
+      # different on every GitHub runner: an APK built here installs fresh, not as an update over
+      # one built somewhere else.
+      - name: Test and build the release APK
+        run: chmod +x gradlew && ./gradlew testDebugUnitTest assembleRelease --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: UniCosystem-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/release/app-release.apk

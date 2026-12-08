@@ -58,8 +58,11 @@ class MainActivity : Activity(), AppHost {
         private const val REQ_FILES = 61
         private const val REQ_GIF = 62
         private const val REQ_DOC = 63
+        private const val REQ_CREATE = 64
         const val TAB_HOME = 0; const val TAB_DEVICES = 1; const val TAB_ALERTS = 2; const val TAB_CONTROL = 3
         const val TAB_TOOLS = 4; const val TAB_ISLAND = 5; const val TAB_MENU = 6
+        /** After a theme change the screen is rebuilt; come back to this Settings tab (-1: none). */
+        @JvmStatic var reopenSettingsTab = -1
     }
 
     private lateinit var root: FrameLayout
@@ -103,7 +106,7 @@ class MainActivity : Activity(), AppHost {
             { selectTab(it) }
         )
         dock.backdrop.source = contentRoot
-        aurora.frameListeners.add { dock.invalidate() }
+        aurora.frameListeners.add { dock.onBackdropFrame() }
         root.addView(dock, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL).also { it.setMargins(12.dpi, 0, 12.dpi, 12.dpi) })
 
         sheets = SheetLayer(this, contentRoot)
@@ -131,11 +134,19 @@ class MainActivity : Activity(), AppHost {
         when (what) {
             "shortcuts" -> { sheets.dismiss(); if (current !is com.unicosystem.app.ui.pages.ShortcutsPage) push(com.unicosystem.app.ui.pages.ShortcutsPage(this)) }
             "devices" -> selectTab(TAB_DEVICES)
+            "widget" -> { sheets.dismiss(); showTab(TAB_MENU, 0); push(com.unicosystem.app.ui.pages.SettingsPage(this, com.unicosystem.app.ui.pages.SettingsPage.TAB_WIDGET)) }
         }
     }
 
     private fun startupFlow() {
         Perms_ensureService()
+        val re = reopenSettingsTab
+        if (re >= 0) {
+            reopenSettingsTab = -1
+            showTab(TAB_MENU, 0)
+            push(com.unicosystem.app.ui.pages.SettingsPage(this, re))
+            return
+        }
         if (Prefs.animationsOn) {
             val s = SplashView(this) {
                 splash?.let { v -> root.removeView(v) }
@@ -171,6 +182,8 @@ class MainActivity : Activity(), AppHost {
         if (!Prefs.bool("setupShown", false)) {
             Prefs.set("setupShown", true)
             push(SetupPage(this))
+            // restore from Google Drive, create an account, or carry on as a regular user
+            Ui.postDelayed(700) { if (lockOverlay == null) com.unicosystem.app.ui.pages.AccountSettings.welcome(this, this) }
         }
     }
 
@@ -251,6 +264,7 @@ class MainActivity : Activity(), AppHost {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
+            lockOverlay != null -> moveTaskToBack(true)
             sheets.isOpen -> sheets.dismiss()
             stack.isNotEmpty() -> pop()
             tab != 0 -> selectTab(0)
@@ -265,14 +279,22 @@ class MainActivity : Activity(), AppHost {
     override fun pickFiles(link: PeerLink) {
         pendingFileLink = link
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        startActivityForResult(i, REQ_FILES)
+        com.unicosystem.app.feature.lock.AppLock.expectReturn(); startActivityForResult(i, REQ_FILES)
+    }
+
+    private var createCallback: ((Uri?) -> Unit)? = null
+
+    override fun createDocument(name: String, mime: String, onResult: (Uri?) -> Unit) {
+        createCallback = onResult
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE, name)
+        try { com.unicosystem.app.feature.lock.AppLock.expectReturn(); startActivityForResult(i, REQ_CREATE) } catch (_: Throwable) { createCallback = null; toast("No file picker on this device") }
     }
 
     override fun pickDocument(mime: String, multiple: Boolean, onResult: (List<Uri>) -> Unit) {
         docCallback = onResult
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime)
         if (multiple) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        try { startActivityForResult(i, REQ_DOC) } catch (_: Throwable) { docCallback = null; toast("No file picker on this device") }
+        try { com.unicosystem.app.feature.lock.AppLock.expectReturn(); startActivityForResult(i, REQ_DOC) } catch (_: Throwable) { docCallback = null; toast("No file picker on this device") }
     }
 
     override fun restart() {
@@ -282,12 +304,17 @@ class MainActivity : Activity(), AppHost {
 
     override fun pickGif() {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
-        startActivityForResult(i, REQ_GIF)
+        com.unicosystem.app.feature.lock.AppLock.expectReturn(); startActivityForResult(i, REQ_GIF)
     }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
+        if (req == REQ_CREATE) {
+            val cb = createCallback; createCallback = null
+            cb?.invoke(if (res == RESULT_OK) data?.data else null)
+            return
+        }
         if (req == REQ_DOC) {
             val cb = docCallback; docCallback = null
             val uris = ArrayList<Uri>()
@@ -331,8 +358,25 @@ class MainActivity : Activity(), AppHost {
 
     // ---- lifecycle ---------------------------------------------------------------------------
 
+    private var lockOverlay: com.unicosystem.app.ui.lock.LockOverlay? = null
+
+    /** Covers the app with the lock screen when the app lock asks for it. */
+    private fun guard() {
+        com.unicosystem.app.feature.lock.AppLock.init(this)
+        val lock = com.unicosystem.app.feature.lock.AppLock
+        // keep the app's content out of Recents thumbnails and screenshots while a lock is set
+        if (lock.enabled && Prefs.bool("lock_secure", true)) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        if (!lock.needsUnlock() || lockOverlay != null) return
+        sheets.dismiss()
+        val o = com.unicosystem.app.ui.lock.LockOverlay(this) { lockOverlay = null }
+        lockOverlay = o
+        root.addView(o, FrameLayout.LayoutParams(-1, -1))
+    }
+
     override fun onResume() {
         super.onResume()
+        guard()
         visible = true
         Hub.listeners.add(hubListener)
         Priv.reconnect()

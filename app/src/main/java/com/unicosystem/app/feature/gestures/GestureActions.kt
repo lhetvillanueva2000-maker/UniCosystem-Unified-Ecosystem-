@@ -20,19 +20,81 @@ class GestureAction(val id: String, val title: String)
 
 /** Gesture event names (from the gesture engine) and the system actions they can trigger. */
 object GestureActions {
+    /** Every hand shape and movement the HandSight engine recognises, with a sensible default. */
     val events = listOf(
+        GestureEvent("OPEN_PALM", "Open palm", "Show your whole hand. Also arms the other gestures.", "PLAY"),
         GestureEvent("FIST", "Closed fist", "Make a fist", "PAUSE"),
-        GestureEvent("OPEN_PALM", "Open palm", "Show your whole hand", "PLAY"),
-        GestureEvent("TWO_SWIPE_NEXT", "Two fingers, swipe left", "Index + middle, move left", "NEXT"),
-        GestureEvent("TWO_SWIPE_PREV", "Two fingers, swipe right", "Index + middle, move right", "PREV"),
-        GestureEvent("TWO_SCROLL_UP", "Two fingers, move up", "Index + middle, move up", "SCROLL_UP"),
-        GestureEvent("TWO_SCROLL_DOWN", "Two fingers, move down", "Index + middle, move down", "SCROLL_DOWN"),
-        GestureEvent("THREE_FLICK_NEXT", "Three fingers, flick left", "Three fingers, fast flick left", "HOME"),
-        GestureEvent("THREE_FLICK_PREV", "Three fingers, flick right", "Three fingers, fast flick right", "BACK"),
-        GestureEvent("INDEX_FLICK_NEXT", "Index flick forward", "Point up, flick forward", "VOL_UP"),
-        GestureEvent("INDEX_FLICK_PREV", "Index flick back", "Point up, flick back", "VOL_DOWN"),
-        GestureEvent("PINCH_CLICK", "Pinch tap", "Quick pinch", "NONE")
+        GestureEvent("SWIPE_LEFT", "Swipe left", "Move your hand to the left", "NEXT"),
+        GestureEvent("SWIPE_RIGHT", "Swipe right", "Move your hand to the right", "PREV"),
+        GestureEvent("SWIPE_UP", "Swipe up", "Move your hand up", "SCROLL_UP"),
+        GestureEvent("SWIPE_DOWN", "Swipe down", "Move your hand down", "SCROLL_DOWN"),
+        GestureEvent("WAVE", "Wave", "Wave your open hand side to side", "HOME"),
+        GestureEvent("PINCH_TAP", "Pinch tap", "Touch thumb and index finger once", "NONE"),
+        GestureEvent("DOUBLE_PINCH", "Double pinch", "Pinch twice quickly", "PLAY_PAUSE"),
+        GestureEvent("ZOOM_IN", "Two hands apart", "Move both hands away from each other", "VOL_UP"),
+        GestureEvent("ZOOM_OUT", "Two hands together", "Move both hands toward each other", "VOL_DOWN"),
+        GestureEvent("THUMBS_UP", "Thumbs up", "Hold a thumbs up", "VOL_UP"),
+        GestureEvent("THUMBS_DOWN", "Thumbs down", "Hold a thumbs down", "VOL_DOWN"),
+        GestureEvent("PEACE", "Peace sign", "Index and middle finger up", "NONE"),
+        GestureEvent("POINT", "Point", "Only the index finger up", "NONE"),
+        GestureEvent("THREE", "Three fingers", "Three fingers up", "NONE"),
+        GestureEvent("OK", "OK sign", "Thumb and index make a circle", "NONE"),
+        GestureEvent("ROCK", "Rock on", "Index and pinky up", "NONE"),
+        GestureEvent("ILY", "I love you", "Thumb, index and pinky up", "NONE"),
+        GestureEvent("SHAKA", "Shaka", "Thumb and pinky out", "NONE"),
+        GestureEvent("L_SHAPE", "L shape", "Thumb and index make an L", "NONE"),
+        GestureEvent("GRAB", "Grab", "Open hand, then close it quickly", "GRAB_SHARE")
     )
+
+    /** Shapes (held still) that are worth an action. The rest only show up in the lab. */
+    private val poseEvents = mapOf(
+        com.handsight.engine.core.HandPose.OPEN to "OPEN_PALM",
+        com.handsight.engine.core.HandPose.FIST to "FIST",
+        com.handsight.engine.core.HandPose.THUMBS_UP to "THUMBS_UP",
+        com.handsight.engine.core.HandPose.THUMBS_DOWN to "THUMBS_DOWN",
+        com.handsight.engine.core.HandPose.PEACE to "PEACE",
+        com.handsight.engine.core.HandPose.POINT to "POINT",
+        com.handsight.engine.core.HandPose.THREE to "THREE",
+        com.handsight.engine.core.HandPose.OK to "OK",
+        com.handsight.engine.core.HandPose.ROCK to "ROCK",
+        com.handsight.engine.core.HandPose.ILY to "ILY",
+        com.handsight.engine.core.HandPose.SHAKA to "SHAKA",
+        com.handsight.engine.core.HandPose.L_SHAPE to "L_SHAPE"
+    )
+
+    fun eventForPose(p: com.handsight.engine.core.HandPose): String? = poseEvents[p]
+
+    fun eventForMotion(g: com.handsight.engine.core.MotionGesture): String? = when (g) {
+        com.handsight.engine.core.MotionGesture.SWIPE_LEFT -> "SWIPE_LEFT"
+        com.handsight.engine.core.MotionGesture.SWIPE_RIGHT -> "SWIPE_RIGHT"
+        com.handsight.engine.core.MotionGesture.SWIPE_UP -> "SWIPE_UP"
+        com.handsight.engine.core.MotionGesture.SWIPE_DOWN -> "SWIPE_DOWN"
+        com.handsight.engine.core.MotionGesture.WAVE -> "WAVE"
+        com.handsight.engine.core.MotionGesture.PINCH_TAP -> "PINCH_TAP"
+        com.handsight.engine.core.MotionGesture.DOUBLE_PINCH -> "DOUBLE_PINCH"
+        com.handsight.engine.core.MotionGesture.ZOOM_IN -> "ZOOM_IN"
+        com.handsight.engine.core.MotionGesture.ZOOM_OUT -> "ZOOM_OUT"
+        com.handsight.engine.core.MotionGesture.GRAB -> "GRAB"
+        // release only ends a grab in the share screens
+        else -> null
+    }
+
+    private val legacy = mapOf(
+        "TWO_SWIPE_NEXT" to "SWIPE_LEFT", "TWO_SWIPE_PREV" to "SWIPE_RIGHT",
+        "TWO_SCROLL_UP" to "SWIPE_UP", "TWO_SCROLL_DOWN" to "SWIPE_DOWN",
+        "THREE_FLICK_NEXT" to "WAVE", "INDEX_FLICK_NEXT" to "THUMBS_UP",
+        "INDEX_FLICK_PREV" to "THUMBS_DOWN", "PINCH_CLICK" to "PINCH_TAP"
+    )
+
+    /** Version 2.2 and older used different names for the same movements; keep what people chose. */
+    fun migrate() {
+        if (Prefs.bool("air_map_v3", false)) return
+        for ((o, n) in legacy) {
+            val v = Prefs.str("air_map_$o", "")
+            if (v.isNotEmpty()) { Prefs.set("air_map_$n", v); Prefs.remove("air_map_$o") }
+        }
+        Prefs.set("air_map_v3", true)
+    }
 
     val actions = listOf(
         GestureAction("NONE", "Do nothing"),
@@ -57,14 +119,16 @@ object GestureActions {
         GestureAction("ANSWER", "Answer call"),
         GestureAction("END_CALL", "End call"),
         GestureAction("SEND_CLIPBOARD", "Send clipboard to my devices"),
+        GestureAction("GRAB_SHARE", "Grab and send what's playing (or a screenshot)"),
         GestureAction("ISLAND_TEST", "Flash the island"),
         GestureAction("REMOTE", "Do it on my other device"),
         GestureAction("VOICE", "Listen for a voice gesture")
     )
 
     fun actionFor(eventId: String): String {
-        val def = events.firstOrNull { it.id == eventId }?.defaultAction ?: "NONE"
-        return Prefs.str("air_map_$eventId", def)
+        val id = legacy[eventId] ?: eventId   // a device still on 2.2 sends the old names
+        val def = events.firstOrNull { it.id == id }?.defaultAction ?: "NONE"
+        return Prefs.str("air_map_$id", def)
     }
 
     fun setAction(eventId: String, actionId: String) = Prefs.set("air_map_$eventId", actionId)
@@ -149,6 +213,7 @@ object GestureActions {
             "ANSWER" -> try { if (Perms.answerCalls(ctx)) (ctx.getSystemService(Context.TELECOM_SERVICE) as TelecomManager).acceptRingingCall() } catch (_: Throwable) {}
             "END_CALL" -> try { if (Perms.answerCalls(ctx)) (ctx.getSystemService(Context.TELECOM_SERVICE) as TelecomManager).endCall() } catch (_: Throwable) {}
             "SEND_CLIPBOARD" -> ClipboardSync.sendCurrentNow()
+            "GRAB_SHARE" -> GrabShare.grab(ctx)
             "ISLAND_TEST" -> IslandController.test("Gesture", "It works")
             "VOICE" -> com.unicosystem.app.feature.voice.VoiceGestures.listenOnce(ctx)
         }

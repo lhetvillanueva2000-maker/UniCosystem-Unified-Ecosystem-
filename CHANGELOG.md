@@ -5,6 +5,82 @@ link: an older one cannot understand the newer messages.
 
 ---
 
+## 2.3.0
+
+### Battery
+**Settings → General → Battery** has three modes:
+
+- **Automatic** (the default) runs at full speed, but switches to Saver by itself on older phones, when
+  Android's battery saver is on, and at 20 % or less when not charging.
+- **Full speed** never restricts anything.
+- **Saver** always restricts.
+
+Whatever the mode, with the screen off the app sends fewer "I'm here" signals (every 10–20 s instead of
+2 s), sends status less often, sends keep-alives every 8 s instead of 4 s, and releases the Wi-Fi
+multicast lock so the Wi-Fi chip can sleep. The island stops redrawing.
+
+Saver also gives the gesture camera a smaller picture and a lower frame rate, caps screen sharing at
+30 fps, stops the moving background and halves the sparkles. If Android itself restricts the app's
+battery use, the section says so and links to the fix.
+
+### Always accept screen sharing
+**Settings → Sharing**, behind two warnings (the second one needs a 2-second press). Your linked devices
+can then start watching this screen without asking; you get a notification each time. Android's own
+"start recording?" question can only be skipped with Shizuku; without it you still tap Start once.
+This switch is never restored from a backup.
+
+### Grab knows what's playing
+Making the grab gesture without sharing anything first sends what is playing: a song or video
+(Spotify, YouTube, YouTube Music and other media apps) opens on the other device at the same moment.
+If nothing is playing, it sends a screenshot instead.
+
+### Handoff opens the real thing
+Handoff now opens the exact web page or the exact YouTube video at the same second, not just the app.
+YouTube doesn't tell other apps which video is playing, so the title is looked up on youtube.com once.
+**Settings → Sharing → Find the exact YouTube video** turns that off.
+
+### App lock, themes, hand tracking
+- **App lock**: PIN (4 digits or more), password (15 characters or more), patterns (several can be
+  stacked), fingerprint, and a choice of unlock animations.
+- **10+ theme packs**, each with its own dock animation.
+- The **HandSight** hand-tracking engine replaces the old one.
+
+### Fingerprint target and always-on display
+- The **fingerprint target** sits on the real lock screen and draws only the target. **Test it**
+  scans your face or fingerprint while the phone is unlocked and reports the result on the island
+  (built-in, Dynamic Island or Material Capsule).
+- **Always-on display** modes: **Always on** (the gear sets for how long), **Double tap** and
+  **Single tap**. Phones with their own always-on display show **Unavailable for your device** with
+  the reason, and a way to use UniCosystem's anyway.
+
+### Account and backup
+- A UniCosystem **account** (a name and a password) locks one encrypted backup of your settings,
+  shortcuts, theme, gestures and voice commands. It goes to **Google Drive** automatically (Android's
+  own backup) or as a file you save there yourself. There is no UniCosystem server.
+- Pairings, and every switch that lets other devices control or open things on this phone, are never
+  restored.
+
+### Widget and voice
+- The **widget** holds up to 8 of anything. **Smart** mode learns what you use; **Manual** mode is
+  your own list. Set it in **Settings → Widget**.
+- **Voice commands for other devices** have their own Settings tab.
+
+### Transfers
+- The transfer ring is **pure white** by default (Colourful is still there).
+- A received file **floats to the middle as a card** over a blurred copy of itself, then shrinks away.
+  Tap the card to open the file. The layout works on phones and tablets, in either orientation.
+
+### Security
+- Limits on connections per address, and small message sizes until a device has paired.
+- Read timeouts on links.
+- Received file names are cleaned before they are saved.
+- Permission screens refuse taps that come through another app's overlay (tap-jacking).
+- The release build can't be debugged.
+- **Diagnostics** now lives in developer mode: tap the version number 7 times, then set your own
+  passphrase. There is no built-in developer account.
+
+---
+
 ## 2.2.0
 
 ### Shared links and videos actually open

@@ -15,7 +15,7 @@ import com.unicosystem.app.core.shizuku.Priv
 
 /** Coordinates a screen-share request: consent -> MediaProjection permission -> capture service. */
 object ScreenHost {
-    class Request(val link: PeerLink, val fps: Int, val shortSide: Int, val mbps: Int, val control: Boolean)
+    class Request(val link: PeerLink, val fps: Int, val shortSide: Int, val mbps: Int, val control: Boolean, val auto: Boolean = false)
 
     private lateinit var app: Context
     private var started = false
@@ -67,9 +67,10 @@ object ScreenHost {
             link.send(Msg.SCREEN_DENY)
             return
         }
-        pending = Request(link, fps.coerceIn(15, 120), short.coerceIn(480, 2160), mbps.coerceIn(2, 60), control)
-        Diag.log("screen", "request from ${link.peerName}")
-        promptUser()
+        val auto = AlwaysAccept.on
+        pending = Request(link, fps.coerceIn(15, 120), short.coerceIn(480, 2160), mbps.coerceIn(2, 60), control, auto)
+        Diag.log("screen", "request from ${link.peerName}" + if (auto) " (always accept)" else "")
+        if (auto) AlwaysAccept.autoStart(app) else promptUser()
     }
 
     private fun promptUser() {
@@ -104,6 +105,7 @@ object ScreenHost {
         pending = null
         Notif.cancel(app, Notif.ID_ALERT_BASE + 1)
         controlAllowed = p.control && Prefs.bool("scr_allow_control", true)
+        if (p.auto) AlwaysAccept.notifyStarted(app, p.link.peerName, controlAllowed)
         val i = Intent(app, ScreenCaptureService::class.java)
             .setAction(ScreenCaptureService.ACTION_START)
             .putExtra(ScreenCaptureService.EXTRA_CODE, resultCode)

@@ -95,22 +95,27 @@ object Widgets {
 
     fun grid(c: Context, widgetId: Int, opts: Bundle?): RemoteViews {
         val v = RemoteViews(c.packageName, R.layout.widget_grid)
-        val all = Shortcuts.all()
-        val chosen = gridIds(widgetId).mapNotNull { id -> all.firstOrNull { it.id == id } }
-        val list = (if (chosen.isEmpty()) all else chosen).take(8)
+        // Smart (most used) or Manual (your picks): set in Settings → Widget
+        val list = WidgetItems.current()
         val tall = (opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT) ?: 0) >= 100
         val slots = if (tall) 8 else 4
         v.setViewVisibility(R.id.row2, if (tall) View.VISIBLE else View.GONE)
         v.setViewVisibility(R.id.empty, if (list.isEmpty()) View.VISIBLE else View.GONE)
         v.setViewVisibility(R.id.row1, if (list.isEmpty()) View.GONE else View.VISIBLE)
-        if (list.isEmpty()) v.setOnClickPendingIntent(R.id.empty, openApp(c, 9500 + widgetId))
+        if (list.isEmpty()) v.setOnClickPendingIntent(R.id.empty, openApp(c, 9500 + widgetId, "widget"))
         for (k in 0 until 8) {
             val s = list.getOrNull(k)
             if (s == null || k >= slots) { v.setViewVisibility(ids[k], if (k < slots) View.INVISIBLE else View.GONE); continue }
             v.setViewVisibility(ids[k], View.VISIBLE)
-            v.setTextViewText(texts[k], if (Shortcuts.runningId == s.id) "Running…" else s.name)
-            v.setImageViewBitmap(icons[k], Shortcuts.bitmap(s.icon, 72))
-            v.setOnClickPendingIntent(ids[k], runIntent(c, s.id, 20_000 + widgetId * 10 + k))
+            val flash = flashes[s.id]?.takeIf { System.currentTimeMillis() - it.second < 6000 }?.first
+            v.setTextViewText(texts[k], when {
+                Shortcuts.runningId == s.id -> "Running…"
+                flash != null -> flash.take(18)
+                else -> s.name
+            })
+            v.setImageViewBitmap(icons[k], Shortcuts.bitmap(s.icon, 72, if (WidgetItems.linked(s.id)) 0xFFFFFFFF.toInt() else 0x80FFFFFF.toInt()))
+            val code = 20_000 + widgetId * 10 + k
+            v.setOnClickPendingIntent(ids[k], s.opensApp?.let { openApp(c, code, it) } ?: runIntent(c, s.id, code))
         }
         return v
     }
@@ -220,7 +225,7 @@ class ShortcutRunReceiver : BroadcastReceiver() {
         when (i.action) {
             Widgets.ACTION_RUN -> {
                 val pending = goAsync()
-                Shortcuts.run(c, id)
+                WidgetItems.run(c, id)
                 // the run carries on in the app's own process; the receiver only needs to start it
                 Ui.postDelayed(300) { try { pending.finish() } catch (_: Throwable) {} }
             }
@@ -256,7 +261,17 @@ class WidgetConfigActivity : Activity() {
         setResult(RESULT_CANCELED, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
         if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) { finish(); return }
         val m = AppWidgetManager.getInstance(this)
+        // only configure widgets that really are ours (this screen is reachable by the launcher)
+        if (m.getAppWidgetInfo(widgetId)?.provider?.packageName != packageName) { finish(); return }
         val grid = m.getAppWidgetInfo(widgetId)?.provider?.className == ShortcutsGridWidget::class.java.name
+        if (grid) {
+            // the shortcut widget is set up in Settings → Widget (Smart or Manual, up to 8)
+            setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
+            Widgets.refreshAll(this)
+            startActivity(Intent(this, com.unicosystem.app.ui.MainActivity::class.java).putExtra("open", "widget").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            finish()
+            return
+        }
         val all = Shortcuts.all()
 
         val root = ScrollView(this)

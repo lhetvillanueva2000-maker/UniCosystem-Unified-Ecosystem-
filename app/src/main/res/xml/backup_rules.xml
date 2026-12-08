@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11: same rule as data_extraction_rules.xml, only the encrypted account backup. -->
+<full-backup-content>
+    <include domain="file" path="account/backup.ucbak" />
+</full-backup-content>

@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
-import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -21,8 +20,8 @@ import com.unicosystem.app.core.net.Hub
 import com.unicosystem.app.core.net.PeerLink
 import com.unicosystem.app.feature.fx.RingFxView
 import com.unicosystem.app.feature.fx.TransferOverlay
-import com.unicosystem.app.feature.gestures.AirBridge
-import com.unicosystem.app.feature.gestures.AirWeb
+import com.unicosystem.app.feature.gestures.HandCam
+import com.unicosystem.app.feature.gestures.ShareGestures
 import com.unicosystem.app.ui.DeviceIcons
 import com.unicosystem.app.ui.MainActivity
 import com.unicosystem.app.ui.OverlayActivity
@@ -57,7 +56,7 @@ class ShareActivity : OverlayActivity() {
     private var files: List<PickedFile> = emptyList()
     private var text: String? = null
     private var target: PeerLink? = null
-    private var web: WebView? = null
+    private var cam: HandCam? = null
     private var sending = false
     private var listener: FileTransfer.Listener? = null
     private val startedAt = System.currentTimeMillis()
@@ -133,12 +132,9 @@ class ShareActivity : OverlayActivity() {
         frame.outlineProvider = object : android.view.ViewOutlineProvider() {
             override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, 22f.dp) }
         }
-        val wv = WebView(this)
-        AirWeb.setup(this, wv, AirBridge(shareGestureCb = { s -> Ui.post { onGrabGesture(s) } }))
-        web = wv
-        frame.addView(wv, FrameLayout.LayoutParams(-1, -1))
-        val perf = when (Prefs.int("air_latency", 0)) { 1 -> "high"; 2 -> "low"; else -> "balanced" }
-        wv.loadUrl(AirWeb.url("share.html", "perf=$perf&mode=grab&hold=1"))
+        val c = HandCam(this, ShareGestures.Mode.GRAB) { s -> onGrabGesture(s) }
+        cam = c
+        frame.addView(c.view, FrameLayout.LayoutParams(-1, -1))
         body.add(frame, h = 200.dpi, bottom = 12)
         countdown(frame)
     }
@@ -191,7 +187,7 @@ class ShareActivity : OverlayActivity() {
         val v = countdownView
         countdownView = null
         v?.animate()?.alpha(0f)?.setDuration(220)?.withEndAction { (v.parent as? FrameLayout)?.removeView(v) }?.start()
-        web?.evaluateJavascript("window.uniArm && uniArm()", null)
+        cam?.arm()
         root.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
     }
 
@@ -240,7 +236,7 @@ class ShareActivity : OverlayActivity() {
         if (AirDrop.holder === dropHolder) AirDrop.holder = null
         root.removeCallbacks(holdTimeout)
         grabStatus?.text = msg
-        web?.evaluateJavascript("window.uniReset && uniReset()", null)
+        cam?.reset()
     }
 
     private fun sendDirect(p: PeerLink) {
@@ -279,7 +275,7 @@ class ShareActivity : OverlayActivity() {
             send.clipData = cd
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        web?.let { it.evaluateJavascript("uniStop()", null) }
+        cam?.stop()
         val qs = findQuickShare(send)
         try {
             if (qs != null) startActivity(Intent(send).setComponent(qs))
@@ -320,7 +316,9 @@ class ShareActivity : OverlayActivity() {
         // some apps only put the files in ClipData or in the data field
         i.clipData?.let { cd -> for (k in 0 until cd.itemCount) cd.getItemAt(k).uri?.let { list.add(it) } }
         i.data?.let { if (it.scheme == "content" || it.scheme == "file") list.add(it) }
-        files = list.mapNotNull { u -> try { FileTransfer.describe(this, u) } catch (_: Throwable) { null } }
+        val refused = list.count { !com.unicosystem.app.core.SafeUri.allowed(this, it) }
+        if (refused > 0) com.unicosystem.app.core.Diag.log("share", "refused $refused item(s) pointing into UniCosystem's private storage")
+        files = list.filter { com.unicosystem.app.core.SafeUri.allowed(this, it) }.mapNotNull { u -> try { FileTransfer.describe(this, u) } catch (_: Throwable) { null } }
         if (files.isEmpty()) {
             val t = i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
                 ?: i.clipData?.let { cd -> if (cd.itemCount > 0) cd.getItemAt(0).coerceToText(this)?.toString() else null }
@@ -401,21 +399,16 @@ class ShareActivity : OverlayActivity() {
         frame.outlineProvider = object : android.view.ViewOutlineProvider() {
             override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, 22f.dp) }
         }
-        val wv = WebView(this)
-        AirWeb.setup(this, wv, AirBridge(shareGestureCb = { s ->
-            Ui.post {
-                if (sending) return@post
-                when (s) {
-                    "OPEN" -> ring?.setHandOpen(true)
-                    "NONE" -> ring?.setHandOpen(false)
-                    "CLOSED", "PUSH" -> startSending(p, true)
-                }
+        val c = HandCam(this, ShareGestures.Mode.SEND) { s ->
+            if (!sending) when (s) {
+                "OPEN" -> ring?.setHandOpen(true)
+                "NONE" -> ring?.setHandOpen(false)
+                "CLOSED" -> startSending(p, true)
             }
-        }))
-        web = wv
-        frame.addView(wv, FrameLayout.LayoutParams(-1, -1))
-        val perf = when (Prefs.int("air_latency", 0)) { 1 -> "high"; 2 -> "low"; else -> "balanced" }
-        wv.loadUrl(AirWeb.url("share.html", "perf=$perf&hold=1"))
+        }
+        cam?.release()
+        cam = c
+        frame.addView(c.view, FrameLayout.LayoutParams(-1, -1))
         body.add(frame, h = 230.dpi, bottom = 14)
         countdown(frame)
 
@@ -446,8 +439,8 @@ class ShareActivity : OverlayActivity() {
     private fun startSending(p: PeerLink, fromGesture: Boolean) {
         if (sending) return
         sending = true
-        web?.let { it.evaluateJavascript("uniStop()", null); (it.parent as? FrameLayout)?.removeView(it); it.destroy() }
-        web = null
+        cam?.let { (it.view.parent as? FrameLayout)?.removeView(it.view); it.release() }
+        cam = null
         val r = ensureRing()
         if (r != null) {
             // the ring takes over: panel slides away, ring bursts (gesture) and glides to the middle
@@ -517,7 +510,8 @@ class ShareActivity : OverlayActivity() {
         root.removeCallbacks(holdTimeout)
         if (ring != null) TransferOverlay.senderRingActive = false
         listener?.let { FileTransfer.listeners.remove(it) }
-        web?.let { it.destroy() }
+        cam?.release()
+        cam = null
         super.onDestroy()
     }
 }

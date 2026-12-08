@@ -69,7 +69,20 @@ object AirDrop {
 
     // ---- receiver ----------------------------------------------------------------------------
 
-    fun pull(link: PeerLink, id: String) { Remote.event(link, "drop_pull", JSONObject().put("id", id)) }
+    fun pull(link: PeerLink, id: String) {
+        caughtFrom[link.peerId] = System.currentTimeMillis()
+        Remote.event(link, "drop_pull", JSONObject().put("id", id))
+    }
+
+    private val caughtFrom = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** You just caught something from [peerId] with your hand: what arrives next should open right away. */
+    fun justCaughtFrom(peerId: String): Boolean {
+        val t = caughtFrom[peerId] ?: return false
+        if (System.currentTimeMillis() - t > 30_000) { caughtFrom.remove(peerId); return false }
+        caughtFrom.remove(peerId)
+        return true
+    }
 
     private fun onEvent(link: PeerLink, kind: String, data: JSONObject) {
         val id = data.optString("id")

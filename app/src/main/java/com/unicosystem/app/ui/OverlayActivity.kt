@@ -22,6 +22,32 @@ abstract class OverlayActivity : Activity() {
     protected lateinit var panel: GlassPanel
     protected lateinit var body: android.widget.LinearLayout
     protected var dismissOnScrim = true
+    private var secure = false
+    private var warnedCovered = 0L
+
+    /**
+     * For "Allow?" prompts: taps only count when no other app's window is drawn on top (stops a
+     * see-through overlay from tricking you into tapping Allow), and on Android 12+ other apps'
+     * floating windows are hidden while the prompt is up.
+     */
+    protected fun guardTaps() {
+        secure = true
+        window.decorView.filterTouchesWhenObscured = true
+        root.filterTouchesWhenObscured = true
+        if (android.os.Build.VERSION.SDK_INT >= 31) runCatching { window.setHideOverlayWindows(true) }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (secure && ev.actionMasked == MotionEvent.ACTION_DOWN && (ev.flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED) != 0) {
+            val now = System.currentTimeMillis()
+            if (now - warnedCovered > 3000) {
+                warnedCovered = now
+                android.widget.Toast.makeText(this, "Another app is drawing over this screen. Close it, then answer.", android.widget.Toast.LENGTH_LONG).show()
+            }
+            return true
+        }
+        return super.dispatchTouchEvent(ev)
+    }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)

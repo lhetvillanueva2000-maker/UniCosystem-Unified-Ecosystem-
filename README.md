@@ -18,16 +18,17 @@ hotspot, end-to-end encrypted. There is no account, no server, no cloud, and not
 ## Download
 
 Install the **same version on every device** you want to link — an older one can't understand the
-newer messages. **Start with 2.2.0** unless you have a reason not to.
+newer messages. **Start with 2.3.0** unless you have a reason not to.
 
 | Version | What it adds | Download |
 |---|---|---|
-| **2.2.0** | Shared links open, app windows you can throw to another device, shortcuts / widgets / tiles | [Release page](../../releases/tag/v2.2.0) |
+| **2.3.0** | Battery modes, app lock, Always accept, grab sends what's playing, exact Handoff, smart widget, white transfers | [Release page](../../releases/tag/v2.3.0) |
+| 2.2.0 | Shared links open, app windows you can throw to another device, shortcuts / widgets / tiles | [Release page](../../releases/tag/v2.2.0) |
 | 2.1.0 | New island engine, wake phrase for voice, grab-to-share | [Release page](../../releases/tag/v2.1.0) |
 | 2.0.0 | Tablet layout, remote control of 32 things, voice gestures | [Release page](../../releases/tag/v2.0.0) |
 | 1.0.0 | The first release — the whole feature list is written out in its notes | [MediaFire](https://www.mediafire.com/file/bv8dq43reen4oz2/UniCosystem-Project.apk/file) · [notes](docs/release-notes/v1.0.0.md) |
 
-2.0.0, 2.1.0 and 2.2.0 have their APK attached to the [**Releases**](../../releases) page.
+2.0.0 to 2.3.0 have their APK attached to the [**Releases**](../../releases) page.
 **Version 1.0.0's APK is hosted on MediaFire** — it's the original first build of the project, kept
 as it was rather than rebuilt, and its full feature list is in
 [`docs/release-notes/v1.0.0.md`](docs/release-notes/v1.0.0.md).
@@ -224,9 +225,10 @@ These are the things it genuinely can't do, so nobody is surprised later.
 ## Third-party code
 * **[Shizuku API](https://github.com/RikkaApps/Shizuku-API)** — Apache 2.0. The optional helper behind
   fast touch control, system toggles and app windows. Not root.
-* **[MediaPipe Hands](https://github.com/google-ai-edge/mediapipe)** — Apache 2.0. The bundled
-  hand-tracking model and runtime in `app/src/main/assets/air/mediapipe/`, used for air gestures. It
-  runs entirely on the device.
+* **[MediaPipe Tasks Vision](https://github.com/google-ai-edge/mediapipe)** — Apache 2.0. The runtime
+  (`com.google.mediapipe:tasks-vision`) and the bundled hand model `app/src/main/assets/hand_landmarker.task`
+  under the HandSight engine (`com.handsight.engine`), used for air gestures. It runs entirely on the
+  device.
 
 Everything else is original code written for this project.
 

@@ -114,6 +114,12 @@ class VoicePage(ctx: Context) : Page(ctx) {
         }, bottom = 8)
         box.add(caption("Other ways to start listening once: the 'Listen for a voice gesture' action in Air gestures, or 'Listen now' in the notification."), bottom = 18)
 
+        // voice commands that act on other devices live in Settings
+        val rv = GlassRow(ctx, Icon.DEVICES, "Voice commands for other devices", "“Ring my tablet”, “pause my TV”… (${com.unicosystem.app.feature.voice.RemoteVoice.all(ctx).size} set up)", IconView(ctx, Icon.CHEVRON, Theme.TEXT3, 18f))
+        rv.pressable = true
+        rv.setOnClickListener { host.push(SettingsPage(ctx, SettingsPage.TAB_VOICE)) }
+        box.add(rv, bottom = 18)
+
         // commands
         box.add(sectionLabel("Your voice gestures"), bottom = 8)
         val cmds = VoiceGestures.all(ctx)

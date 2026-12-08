@@ -84,6 +84,8 @@ object Remote {
     /** Asks [link] to run [feature]/[action]. [cb] runs on the main thread. */
     fun request(link: PeerLink, feature: String, action: String, args: JSONObject = JSONObject(), timeoutMs: Long = 15_000, cb: (Result) -> Unit = {}) {
         val id = seq.getAndIncrement()
+        // the widget's Smart mode learns which actions you use on which device
+        runCatching { com.unicosystem.app.feature.shortcuts.WidgetItems.bumpRemote(feature, action, link.peerId) }
         pending[id] = { r -> Ui.post { cb(r) } }
         try {
             link.send(Msg.CTL_REQ, PacketWriter().int(id).str(feature).str(action).str(args.toString()).build())
