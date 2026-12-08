@@ -22,16 +22,15 @@ newer messages. **Start with 2.3.0** unless you have a reason not to.
 
 | Version | What it adds | Download |
 |---|---|---|
-| **2.3.0** | Battery modes, app lock, Always accept, grab sends what's playing, exact Handoff, smart widget, white transfers | [Release page](../../releases/tag/v2.3.0) |
-| 2.2.0 | Shared links open, app windows you can throw to another device, shortcuts / widgets / tiles | [Release page](../../releases/tag/v2.2.0) |
-| 2.1.0 | New island engine, wake phrase for voice, grab-to-share | [Release page](../../releases/tag/v2.1.0) |
-| 2.0.0 | Tablet layout, remote control of 32 things, voice gestures | [Release page](../../releases/tag/v2.0.0) |
-| 1.0.0 | The first release — the whole feature list is written out in its notes | [MediaFire](https://www.mediafire.com/file/bv8dq43reen4oz2/UniCosystem-Project.apk/file) · [notes](docs/release-notes/v1.0.0.md) |
+| **2.3.0** | Battery modes, app lock, Always accept, grab sends what's playing, exact Handoff, smart widget, white transfers | [Download](https://www.mediafire.com/file/we9sijhl8fexldk/UniCosystem-2.3.0.apk/file) · [notes](docs/release-notes/v2.3.0.md) |
+| 2.2.0 | Shared links open, app windows you can throw to another device, shortcuts / widgets / tiles | [Download](https://www.mediafire.com/file/kb4djrhg18ikgfa/UniCosystem-2.2.0.apk/file) · [notes](docs/release-notes/v2.2.0.md) |
+| 2.1.0 | New island engine, wake phrase for voice, grab-to-share | [Download](https://www.mediafire.com/file/swi8hzp6x602uh5/UniCosystem-2.1.0.apk/file) · [notes](docs/release-notes/v2.1.0.md) |
+| 2.0.0 | Tablet layout, remote control of 32 things, voice gestures | [Download](https://www.mediafire.com/file/6iuka0zhwn5obqy/UniCosystem-2.0.0.apk/file) · [notes](docs/release-notes/v2.0.0.md) |
+| 1.0.0 | The first release — the whole feature list is written out in its notes | [Download](https://www.mediafire.com/file/vhfmuh6w5wld1d8/UniCosystem-Project.apk/file) · [notes](docs/release-notes/v1.0.0.md) |
 
-2.0.0 to 2.3.0 have their APK attached to the [**Releases**](../../releases) page.
-**Version 1.0.0's APK is hosted on MediaFire** — it's the original first build of the project, kept
-as it was rather than rebuilt, and its full feature list is in
-[`docs/release-notes/v1.0.0.md`](docs/release-notes/v1.0.0.md).
+Every APK is hosted on MediaFire (on its page, tap the green **Download** button). Each version's
+notes say what changed in it; the 1.0.0 notes list **every** feature the app started with, and the
+later ones list only what they added.
 
 Short version of each change is in [`CHANGELOG.md`](CHANGELOG.md), and the full notes for every
 version are in [`docs/release-notes/`](docs/release-notes).
@@ -148,7 +147,7 @@ big tablet on its own.
 <br>
 
 ## Install
-1. Download the APK from [Releases](../../releases) onto each phone or tablet and tap it.
+1. Download the APK from the [Download](#download) table above onto each phone or tablet and tap it.
 2. If Android asks, allow *Install unknown apps* for your file manager, then tap **Install**.
 3. If an older UniCosystem is already on there and it says "App not installed", uninstall that one first.
 

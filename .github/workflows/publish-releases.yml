@@ -42,11 +42,6 @@ jobs:
             sha: 6864f98fb93d0a4276a6c42b057c984cf2d66eda
             title: "UniCosystem 2.2.0 — links that open, app windows, shortcuts"
             apk: "yes"
-          - tag: v2.3.0
-            sha: f0db1cd5caaf2bbd3d991e22d43badba761e0857
-            title: "UniCosystem 2.3.0 — battery modes, app lock, exact Handoff"
-            apk: "yes"
-            build: release   # 2.3.0 on: the non-debuggable release build
 
     steps:
       - name: Check out the default branch (holds the release notes)
